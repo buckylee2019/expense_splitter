@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
-import CategoryPieChart from '../components/CategoryPieChart';
+import CategoryPieChart, { getExpenseCurrencies, parseCategory } from '../components/CategoryPieChart';
 import '../styles/Reports.css';
 
 const Reports = () => {
@@ -16,6 +16,9 @@ const Reports = () => {
   const [selectedGroupId, setSelectedGroupId] = useState('');
   const [displayMode, setDisplayMode] = useState('list'); // 'list' or 'matrix'
   const [exportType, setExportType] = useState('personal'); // 'personal', 'all-members', 'group-balances'
+  // Pie chart selection; the expense details below are filtered the same way
+  const [chartCurrency, setChartCurrency] = useState(null);
+  const [chartCategory, setChartCategory] = useState({ main: null, sub: null });
 
   // Generate year options (current year and previous 5 years)
   const yearOptions = [];
@@ -42,6 +45,8 @@ const Reports = () => {
   useEffect(() => {
     fetchCurrentUser();
     fetchReport();
+    setChartCurrency(null);
+    setChartCategory({ main: null, sub: null });
   }, [selectedYear, selectedMonth]);
 
   const fetchCurrentUser = async () => {
@@ -352,6 +357,34 @@ const Reports = () => {
     return `${currency} ${amount.toFixed(2)}`;
   };
 
+  // Currencies in this month's report, most-used first. Totals are kept per
+  // currency because there is no FX conversion.
+  const reportCurrencies = reportData
+    ? Object.entries(reportData.summary.byCurrency)
+        .sort(([, a], [, b]) => b.count - a.count)
+        .map(([currency]) => currency)
+    : [];
+  const primaryCurrency = reportCurrencies[0];
+
+  // Expenses matching the pie chart selection (currency, then category)
+  const allExpenses = reportData ? reportData.expenses : [];
+  const expenseCurrencies = getExpenseCurrencies(allExpenses);
+  const activeCurrency = expenseCurrencies.includes(chartCurrency) ? chartCurrency : expenseCurrencies[0];
+  const filteredExpenses = allExpenses.filter(expense => {
+    if ((expense.currency || 'TWD') !== activeCurrency) return false;
+    if (!chartCategory.main) return true;
+    const { main, sub } = parseCategory(expense.category);
+    if (main !== chartCategory.main) return false;
+    return !chartCategory.sub || (sub || '其他') === chartCategory.sub;
+  });
+  const isFiltered = filteredExpenses.length !== allExpenses.length;
+
+  const handleChartCurrencyChange = (currency) => {
+    setChartCurrency(currency);
+    // The drilled-in category may not exist in the other currency
+    setChartCategory({ main: null, sub: null });
+  };
+
   const formatDate = (dateString) => {
     const date = new Date(dateString);
     return date.toLocaleDateString('zh-TW', {
@@ -370,13 +403,13 @@ const Reports = () => {
   };
 
   const renderMatrixView = () => {
-    if (!reportData || !reportData.expenses.length) return null;
+    if (!reportData || !filteredExpenses.length) return null;
 
     // Get all unique users from all expenses
     const allUsers = new Map();
     const expenseMatrix = {};
 
-    reportData.expenses.forEach(expense => {
+    filteredExpenses.forEach(expense => {
       expense.splits?.forEach(split => {
         const userId = split.user || split.userId;
         if (userId && split.userName) {
@@ -392,7 +425,7 @@ const Reports = () => {
     const users = Array.from(allUsers.entries()).map(([id, name]) => ({ id, name }));
 
     // Fill the matrix
-    reportData.expenses.forEach(expense => {
+    filteredExpenses.forEach(expense => {
       expense.splits?.forEach(split => {
         const userId = split.user || split.userId;
         if (userId) {
@@ -551,21 +584,42 @@ const Reports = () => {
               
               <div className="stat-item">
                 <span className="stat-label">Total Amount</span>
-                <span className="stat-value">{formatCurrency(reportData.summary.totalAmount)}</span>
+                <div className="stat-values">
+                  {reportCurrencies.map(currency => (
+                    <span key={currency} className="stat-value">
+                      {formatCurrency(reportData.summary.byCurrency[currency].totalAmount, currency)}
+                    </span>
+                  ))}
+                </div>
               </div>
-              
+
               <div className="stat-item">
                 <span className="stat-label">Amount Paid</span>
-                <span className="stat-value paid">{formatCurrency(reportData.summary.totalPaid)}</span>
+                <div className="stat-values">
+                  {reportCurrencies.map(currency => (
+                    <span key={currency} className="stat-value paid">
+                      {formatCurrency(reportData.summary.byCurrency[currency].totalPaid, currency)}
+                    </span>
+                  ))}
+                </div>
               </div>
-              
+
               <div className="stat-item">
                 <span className="stat-label">Net Balance</span>
-                <span className={`stat-value ${reportData.summary.totalOwed >= 0 ? 'owed' : 'owing'}`}>
-                  {reportData.summary.totalOwed >= 0 ? '+' : ''}{formatCurrency(reportData.summary.totalOwed)}
-                </span>
+                <div className="stat-values">
+                  {reportCurrencies.map(currency => {
+                    const owed = reportData.summary.byCurrency[currency].totalOwed;
+                    return (
+                      <span key={currency} className={`stat-value ${owed >= 0 ? 'owed' : 'owing'}`}>
+                        {owed >= 0 ? '+' : ''}{formatCurrency(owed, currency)}
+                      </span>
+                    );
+                  })}
+                </div>
                 <small className="stat-note">
-                  {reportData.summary.totalOwed >= 0 ? 'You are owed money' : 'You owe money'}
+                  {reportCurrencies.length > 1
+                    ? 'Per currency: + you are owed, − you owe'
+                    : (reportData.summary.byCurrency[primaryCurrency]?.totalOwed ?? 0) >= 0 ? 'You are owed money' : 'You owe money'}
                 </small>
               </div>
             </div>
@@ -573,9 +627,14 @@ const Reports = () => {
             {/* Category Pie Chart */}
             <div className="chart-section">
               <h2>Category Distribution</h2>
-              <CategoryPieChart 
-                expenses={reportData.expenses} 
+              <CategoryPieChart
+                expenses={reportData.expenses}
                 title={`Expenses by Category - ${selectedYear}/${selectedMonth}`}
+                currency={activeCurrency}
+                onCurrencyChange={handleChartCurrencyChange}
+                mainCategory={chartCategory.main}
+                subCategory={chartCategory.sub}
+                onCategoryChange={(main, sub) => setChartCategory({ main, sub })}
               />
             </div>
 
@@ -585,11 +644,23 @@ const Reports = () => {
                 <h3><i className="fi fi-rr-calculator"></i> By Category</h3>
                 <div className="category-list">
                   {Object.entries(reportData.summary.byCategory)
-                    .sort(([,a], [,b]) => b - a)
-                    .map(([category, amount]) => (
+                    // Sort by the most-used currency first, then the others in order
+                    .sort(([, a], [, b]) => {
+                      for (const currency of reportCurrencies) {
+                        const diff = (b[currency] || 0) - (a[currency] || 0);
+                        if (diff !== 0) return diff;
+                      }
+                      return 0;
+                    })
+                    .map(([category, amounts]) => (
                       <div key={category} className="category-item">
                         <span className="category-name">{category}</span>
-                        <span className="category-amount">{formatCurrency(amount)}</span>
+                        <span className="category-amount">
+                          {reportCurrencies
+                            .filter(currency => amounts[currency])
+                            .map(currency => formatCurrency(amounts[currency], currency))
+                            .join(' · ')}
+                        </span>
                       </div>
                     ))}
                 </div>
@@ -601,14 +672,16 @@ const Reports = () => {
               <div className="currency-breakdown">
                 <h3>💱 By Currency</h3>
                 <div className="currency-list">
-                  {Object.entries(reportData.summary.byCurrency)
-                    .sort(([,a], [,b]) => b - a)
-                    .map(([currency, amount]) => (
-                      <div key={currency} className="currency-item">
-                        <span className="currency-name">{currency}</span>
-                        <span className="currency-amount">{formatCurrency(amount, currency)}</span>
-                      </div>
-                    ))}
+                  {reportCurrencies.map(currency => (
+                    <div key={currency} className="currency-item">
+                      <span className="currency-name">
+                        {currency} ({reportData.summary.byCurrency[currency].count} expenses)
+                      </span>
+                      <span className="currency-amount">
+                        {formatCurrency(reportData.summary.byCurrency[currency].totalAmount, currency)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -616,8 +689,30 @@ const Reports = () => {
 
           {/* Expense List */}
           <div className="expense-list-section card">
-            <h2>📋 Expense Details ({reportData.expenses.length} items)</h2>
-            
+            <h2>
+              📋 Expense Details ({isFiltered
+                ? `${filteredExpenses.length} of ${reportData.expenses.length}`
+                : reportData.expenses.length} items)
+            </h2>
+
+            {isFiltered && (
+              <div className="details-filter">
+                <span className="details-filter-label">Filtered by chart:</span>
+                {expenseCurrencies.length > 1 && <span className="details-filter-chip">{activeCurrency}</span>}
+                {chartCategory.main && <span className="details-filter-chip">{chartCategory.main}</span>}
+                {chartCategory.sub && <span className="details-filter-chip">{chartCategory.sub}</span>}
+                {chartCategory.main && (
+                  <button
+                    type="button"
+                    className="details-filter-clear"
+                    onClick={() => setChartCategory({ main: null, sub: null })}
+                  >
+                    Clear category
+                  </button>
+                )}
+              </div>
+            )}
+
             {reportData.expenses.length === 0 ? (
               <div className="no-expenses">
                 <p>No expenses found for {selectedYear}/{selectedMonth}</p>
@@ -639,7 +734,7 @@ const Reports = () => {
                 </div>
                 
                 <div className="table-body">
-                  {reportData.expenses
+                  {[...filteredExpenses]
                     .sort((a, b) => new Date(b.date) - new Date(a.date))
                     .map(expense => (
                       <div key={expense.id} className="table-row">

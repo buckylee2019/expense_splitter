@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import CategoryPopup from '../components/CategoryPopup';
@@ -7,6 +7,11 @@ import SplitConfigPopup from '../components/SplitConfigPopup';
 import PaidByPopup from '../components/PaidByPopup';
 import MultiplePaidByPopup from '../components/MultiplePaidByPopup';
 import { parseCategoryString } from '../data/expenseCategories';
+import { toDatetimeLocal } from '../utils/dateUtils';
+import ReceiptItemsEditor from '../components/ReceiptItemsEditor';
+import { compressImage } from '../utils/imageUtils';
+import { computeItemizedSplits } from '../utils/itemizedSplit';
+import { netOfRefund, cleanTaxRefund } from '../utils/taxRefund';
 
 const AddExpense = () => {
   const { groupId } = useParams();
@@ -20,7 +25,7 @@ const AddExpense = () => {
     currency: 'TWD',
     category: '', // New comprehensive category system
     project: '', // Keep project field for MOZE compatibility
-    date: new Date().toISOString().slice(0, 16), // Default to now in YYYY-MM-DDTHH:MM format
+    date: toDatetimeLocal(),
     splitType: 'equal',
     paidBy: '',
     notes: ''
@@ -42,6 +47,27 @@ const AddExpense = () => {
   // Multiple payers state
   const [isMultiplePayers, setIsMultiplePayers] = useState(false);
   const [multiplePayers, setMultiplePayers] = useState([]);
+
+  // Receipt scan / itemized split: { items, adjustments, taxRefund, receipt } once scanned
+  const [itemized, setItemized] = useState(null);
+  const [scanning, setScanning] = useState(false);
+  const receiptInputRef = useRef(null);
+  // Language for scanned item names; remembered in this browser only
+  const [itemLanguage, setItemLanguage] = useState(() => {
+    try {
+      return localStorage.getItem('receiptItemLanguage') || 'original';
+    } catch {
+      return 'original';
+    }
+  });
+  const changeItemLanguage = (value) => {
+    setItemLanguage(value);
+    try {
+      localStorage.setItem('receiptItemLanguage', value);
+    } catch {
+      // storage unavailable (e.g. private mode): keep the choice for this visit only
+    }
+  };
 
   useEffect(() => {
     const fetchData = async () => {
@@ -250,7 +276,58 @@ const AddExpense = () => {
     setFormData(prev => ({ ...prev, paidBy: null }));
   };
 
+  const handleReceiptFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // allow re-selecting the same photo
+    if (!file) return;
+    setScanning(true);
+    setError('');
+    try {
+      const image = await compressImage(file);
+      const { data } = await api.post('/api/receipts/scan', { groupId, image, itemLanguage });
+      const everyone = group.members.map(member => member.user);
+      setItemized({
+        // Default: everyone shares everything; tap to change the exceptions
+        items: data.items.map(item => ({ ...item, assignees: [...everyone] })),
+        adjustments: data.adjustments,
+        // Tax already taken off at the till (tax-free sale), if the receipt shows one
+        taxRefund: data.taxRefund > 0 ? { received: data.taxRefund } : null,
+        receipt: data.receipt
+      });
+      setFormData(prev => ({
+        ...prev,
+        description: prev.description || data.merchant || '',
+        // Amount is the bill before any tax refund (see netOfRefund)
+        amount: String(Math.round((data.total + (data.taxRefund || 0)) * 100) / 100),
+        currency: data.currency || prev.currency,
+        date: data.date ? toDatetimeLocal(data.date) : prev.date,
+        splitType: 'itemized'
+      }));
+    } catch (err) {
+      setError(err.response?.data?.error || err.message || 'Could not read this receipt');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const leaveItemized = () => {
+    setItemized(null);
+    setFormData(prev => ({ ...prev, splitType: 'equal' }));
+    calculateEqualSplits(parseFloat(formData.amount) || 0);
+  };
+
   const validateSplits = () => {
+    if (formData.splitType === 'itemized') {
+      try {
+        computeItemizedSplits({
+          ...itemized, total: netOfRefund(formData.amount, itemized.taxRefund, formData.currency), currency: formData.currency
+        });
+        return true;
+      } catch (err) {
+        setError(err.message);
+        return false;
+      }
+    }
     const totalAmount = parseFloat(formData.amount) || 0;
     const totalSplits = splits.reduce((sum, split) => sum + split.amount, 0);
     
@@ -287,7 +364,9 @@ const AddExpense = () => {
     }
     
     if (!validateSplits()) {
-      setError('Split amounts must equal the total amount');
+      if (formData.splitType !== 'itemized') {
+        setError('Split amounts must equal the total amount');
+      }
       return;
     }
 
@@ -304,6 +383,18 @@ const AddExpense = () => {
         groupId,
         splits: activeSplits
       };
+      if (formData.splitType === 'itemized') {
+        // The API derives the splits from the items; send the preview anyway
+        expenseData.items = itemized.items;
+        expenseData.adjustments = itemized.adjustments;
+        expenseData.receipt = itemized.receipt;
+        // Amount in the form is before the tax refund; the expense is saved net of it
+        expenseData.taxRefund = cleanTaxRefund(itemized.taxRefund);
+        expenseData.amount = netOfRefund(formData.amount, itemized.taxRefund, formData.currency);
+        expenseData.splits = computeItemizedSplits({
+          ...itemized, total: expenseData.amount, currency: formData.currency
+        }).splits;
+      }
 
       // Handle multiple payers vs single payer
       if (isMultiplePayers) {
@@ -334,13 +425,58 @@ const AddExpense = () => {
 
   const totalSplits = splits.reduce((sum, split) => sum + split.amount, 0);
   const totalAmount = parseFloat(formData.amount) || 0;
-  const isValid = Math.abs(totalAmount - totalSplits) < 0.01;
+  const isItemizedValid = () => {
+    try {
+      computeItemizedSplits({
+        ...itemized, total: netOfRefund(totalAmount, itemized.taxRefund, formData.currency), currency: formData.currency
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const isValid = formData.splitType === 'itemized' && itemized
+    ? isItemizedValid()
+    : Math.abs(totalAmount - totalSplits) < 0.01;
 
   return (
     <div className="add-expense mobile-optimized">
       {error && <div className="error-message">{error}</div>}
 
       <form onSubmit={handleSubmit} className="expense-form">
+        <div className="receipt-scan">
+          <div className="receipt-scan-text">
+            {scanning ? 'Reading your receipt…' : itemized ? 'Receipt scanned' : 'Have a receipt?'}
+            <small>
+              {scanning ? 'This usually takes 5–10 seconds' :
+               itemized ? 'Check the items below and choose who shares each one' :
+               'Scan it to fill in the items, then choose who shares what'}
+            </small>
+          </div>
+          <input
+            ref={receiptInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleReceiptFile}
+            disabled={scanning}
+            hidden
+          />
+          <div className="receipt-scan-actions">
+            <button type="button" disabled={scanning} onClick={() => receiptInputRef.current?.click()}>
+              <i className="fi fi-rr-camera"></i> {itemized ? 'Rescan' : 'Scan receipt'}
+            </button>
+            <label className="receipt-language">
+              Item names
+              <select value={itemLanguage} onChange={(e) => changeItemLanguage(e.target.value)} disabled={scanning}>
+                <option value="original">As printed</option>
+                <option value="zh-TW">繁體中文</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
         <div className="form-group">
           <label htmlFor="description">Name</label>
           <input
@@ -379,7 +515,6 @@ const AddExpense = () => {
               value={formData.date}
               onChange={handleChange}
               required
-              max={new Date().toISOString().split('T')[0]}
             />
           </div>
         </div>
@@ -477,6 +612,22 @@ const AddExpense = () => {
         </div>
 
         {/* Split Configuration */}
+        {formData.splitType === 'itemized' && itemized ? (
+          <div className="form-group">
+            <label>Split by Item</label>
+            <ReceiptItemsEditor
+              members={group.members}
+              value={itemized}
+              total={parseFloat(formData.amount) || 0}
+              currency={formData.currency}
+              currentUserId={currentUser?.id}
+              onChange={(next) => setItemized(prev => ({ ...prev, ...next }))}
+            />
+            <button type="button" className="receipt-switch" onClick={leaveItemized}>
+              Split normally instead
+            </button>
+          </div>
+        ) : (
         <div className="form-group">
           <label>Split Configuration</label>
           <div 
@@ -513,6 +664,7 @@ const AddExpense = () => {
             <i className="fi fi-rr-angle-right"></i>
           </div>
         </div>
+        )}
 
         <div className="form-actions">
           <button

@@ -2017,6 +2017,8 @@ p {
   gap: var(--spacing-sm); /* Reduced from var(--spacing) */
   max-height: 60vh; /* Allow up to 60% of viewport height */
   overflow-y: auto;
+  overflow-x: hidden; /* overflow-y alone makes x 'auto' too, so wide cards scrolled sideways */
+  touch-action: pan-y; /* vertical swipes only on mobile */
   padding-right: var(--spacing-xs); /* Space for scrollbar */
 }
 
@@ -2112,6 +2114,8 @@ p {
   font-weight: 600;
   line-height: 1.3;
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .expense-user-balance-inline {
@@ -2139,8 +2143,17 @@ p {
 }
 
 .expense-payer-amount {
+  display: flex;
   font-weight: 500;
   white-space: nowrap;
+  min-width: 0;
+}
+
+/* Truncate a long payer name rather than the amount */
+.expense-payer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Legacy styles for compatibility */
@@ -2757,6 +2770,105 @@ p {
   margin-top: 0.25rem;
   font-size: 0.875rem;
   color: #666;
+}
+
+.add-member-section-title {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #666;
+}
+
+.add-member-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.add-member-option {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border-radius: 8px;
+}
+
+.add-member-option:hover {
+  background: #f8f9fa;
+}
+
+.add-member-option-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.add-member-option-name {
+  font-weight: 500;
+  color: #333;
+}
+
+.add-member-option-meta {
+  font-size: 0.8rem;
+  color: #888;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-member-success {
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  background: #e8f7ee;
+  color: #1e7b45;
+  font-size: 0.875rem;
+}
+
+.selected-members {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.selected-member {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
+  border-radius: 999px;
+  background: #eef1fb;
+  font-size: 0.875rem;
+}
+
+.selected-member .user-photo {
+  width: 24px;
+  height: 24px;
+}
+
+.selected-member-remove {
+  border: none;
+  background: none;
+  padding: 0 0.25rem;
+  font-size: 1rem;
+  line-height: 1;
+  color: #666;
+  cursor: pointer;
+}
+
+.add-member-empty {
+  margin: 1rem 0;
+  font-size: 0.875rem;
+  color: #888;
+  text-align: center;
 }
 
 /* Members section styles */
@@ -5212,6 +5324,39 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   line-height: 1.2;
 }
 
+/* Currency switcher above the category pie chart */
+.chart-currency-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.chart-currency-tab {
+  padding: 0.25rem 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--card-background);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chart-currency-tab.active {
+  border-color: var(--primary-color);
+  background: var(--primary-color);
+  color: #fff;
+}
+
+/* One line per currency (report summary) */
+.stat-values {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
 /* No data message styling */
 .no-data-message {
   text-align: center;
@@ -5267,6 +5412,10 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
     flex-direction: row;
     justify-content: space-between;
     text-align: left;
+  }
+
+  .stat-values {
+    align-items: flex-end;
   }
   
   .stat-label {
@@ -8616,4 +8765,130 @@ input:checked + .toggle-slider:before {
   display: flex;
   gap: var(--spacing);
   justify-content: center;
+}
+
+/* Edit Group member list reuses the member picker's row style */
+.group-member-options {
+  max-height: none;
+  margin-top: 1rem;
+}
+
+.group-member-admin {
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #b7791f;
+}
+
+.group-member-options .add-member-option > .btn {
+  flex-shrink: 0;
+}
+
+/* Edit Group: per-member "⋮" action menu */
+.group-members-section .group-member-options {
+  overflow: visible; /* don't clip the dropdown on the last rows */
+}
+
+.member-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.member-menu-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #666;
+  cursor: pointer;
+}
+
+.member-menu-toggle:hover,
+.member-menu-toggle[aria-expanded="true"] {
+  background: #e9ecef;
+}
+
+.member-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  min-width: 180px;
+  padding: 0.25rem 0;
+  background: white;
+  border: 1px solid #e1e5e9;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.member-menu-dropdown button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.6rem 1rem;
+  border: none;
+  background: none;
+  text-align: left;
+  font-size: 0.9rem;
+  color: #333;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.member-menu-dropdown button:hover {
+  background: #f8f9fa;
+}
+
+.member-menu-dropdown button.danger {
+  color: #dc3545;
+}
+
+/* Edit Group photo actions: one uniform button style, staying in a row on mobile */
+.photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Scoped under .photo-actions so .form-group label (display: block,
+   margin-bottom) doesn't win on the <label> "Change photo" button */
+.photo-actions .photo-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 36px;
+  padding: 0 0.9rem;
+  border: 1px solid #d0d5db;
+  border-radius: 8px;
+  background: white;
+  color: #333;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  margin: 0;
+}
+
+.photo-action-btn i {
+  display: flex;
+  font-size: 0.95rem;
+}
+
+.photo-action-btn:hover {
+  background: #f8f9fa;
+}
+
+.photo-action-btn.danger {
+  color: #dc3545;
+}
+
+.photo-pending-note {
+  font-size: 0.85rem;
+  color: #b7791f;
 }

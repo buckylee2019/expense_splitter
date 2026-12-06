@@ -91,10 +91,6 @@ temp/
 logs
 *.log
 
-# AWS deployment packages
-*.zip
-lambda-deployment*.zip
-
 # IDE files
 .vscode/
 .idea/
@@ -111,10 +107,16 @@ lambda-deployment*.zip
 ehthumbs.db
 Thumbs.db
 
-# CloudFormation outputs
-cloudformation/outputs.json
-
 # Build files
 frontend/build/
-cdk/cdk.out/
-cdk.out/
+
+# Terraform
+terraform/.terraform/
+terraform/terraform.tfstate
+terraform/terraform.tfstate.backup
+terraform/tfplan
+terraform/*.tfvars
+terraform/*.tfvars.json
+
+# Firebase
+.firebase/

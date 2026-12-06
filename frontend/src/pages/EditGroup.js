@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import ImageCropper from '../components/ImageCropper';
+import AddMember from '../components/AddMember';
+import UserPhoto from '../components/UserPhoto';
 
 const EditGroup = () => {
   const { id } = useParams();
@@ -15,16 +17,33 @@ const EditGroup = () => {
     photo: null,
     members: []
   });
-  const [newMemberEmail, setNewMemberEmail] = useState('');
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState('');
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  // Photo changes are staged and applied by the main Save button
+  const [photoRemoved, setPhotoRemoved] = useState(false);
   const [showCropper, setShowCropper] = useState(false);
   const [imageToCrop, setImageToCrop] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [openMenuId, setOpenMenuId] = useState(null);
 
   useEffect(() => {
     fetchGroup();
   }, [id]);
+
+  // Close the member action menu on any outside click
+  useEffect(() => {
+    if (!openMenuId) return;
+    const close = () => setOpenMenuId(null);
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, [openMenuId]);
+
+  // AuthContext's user is only set at login, so it's empty after a reload
+  useEffect(() => {
+    api.get('/api/users/profile')
+      .then(res => setCurrentUser(res.data))
+      .catch(err => console.error('Error fetching profile:', err));
+  }, []);
 
   const fetchGroup = async () => {
     try {
@@ -75,6 +94,8 @@ const EditGroup = () => {
   const handlePhotoUpload = async (event) => {
     console.log('handlePhotoUpload called', event);
     const file = event.target.files[0];
+    // Reset so picking the same file again still fires onChange
+    event.target.value = '';
     console.log('Selected file:', file);
     
     if (!file) {
@@ -119,6 +140,7 @@ const EditGroup = () => {
     }
     
     setPhotoFile(processedFile);
+    setPhotoRemoved(false);
     
     // Create preview
     const reader = new FileReader();
@@ -136,73 +158,26 @@ const EditGroup = () => {
     setImageToCrop(null);
   };
 
-  const saveGroupPhoto = async () => {
-    if (!photoFile) return;
+  const hasSavedPhoto = !!(group.photoUrl || group.photo);
 
-    setUploadingPhoto(true);
-    
-    try {
-      // Convert photo to base64
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        const photoData = {
-          photo: e.target.result
-        };
-        
-        console.log('Uploading photo to:', `/api/groups/${id}/photo`);
-        console.log('Photo data size:', e.target.result.length);
-        
-        const response = await api.put(`/api/groups/${id}/photo`, photoData);
-        
-        console.log('Upload response:', response.data);
-        
-        // Update group data with new photo URL
-        setGroup(prev => ({
-          ...prev,
-          photoUrl: response.data.photoUrl,
-          photo: null // Clear legacy photo field
-        }));
-        
-        // Clear the photo file after successful upload
-        setPhotoFile(null);
-        
-        alert('Group photo updated successfully!');
-        setUploadingPhoto(false);
-      };
-      reader.readAsDataURL(photoFile);
-      
-    } catch (err) {
-      console.error('Error uploading photo:', err);
-      alert('Failed to upload photo: ' + (err.response?.data?.error || err.message));
-      setUploadingPhoto(false);
-    }
+  const undoPhotoChange = () => {
+    setPhotoFile(null);
+    setPhotoRemoved(false);
+    setPhotoPreview(group.photoUrl || group.photo || '');
   };
 
-  const removeGroupPhoto = async () => {
-    try {
-      setUploadingPhoto(true);
-      
-      const response = await api.delete(`/api/groups/${id}/photo`);
-      
-      // Update group data to remove photo
-      setGroup(prev => ({
-        ...prev,
-        photoUrl: null,
-        photo: null
-      }));
-      
-      // Clear preview states
-      setPhotoFile(null);
-      setPhotoPreview('');
-      
-      alert('Group photo removed successfully!');
-      setUploadingPhoto(false);
-    } catch (err) {
-      console.error('Error removing photo:', err);
-      alert('Failed to remove photo: ' + (err.response?.data?.error || err.message));
-      setUploadingPhoto(false);
-    }
+  const removePhoto = () => {
+    setPhotoFile(null);
+    setPhotoPreview('');
+    setPhotoRemoved(hasSavedPhoto);
   };
+
+  const readAsDataURL = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => resolve(e.target.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -214,28 +189,20 @@ const EditGroup = () => {
         name: group.name,
         description: group.description
       });
+
+      if (photoFile) {
+        await api.put(`/api/groups/${id}/photo`, { photo: await readAsDataURL(photoFile) });
+      } else if (photoRemoved) {
+        await api.delete(`/api/groups/${id}/photo`);
+      }
+
       navigate('/groups');
     } catch (error) {
       console.error('Error updating group:', error);
       setError(error.response?.data?.error || 'Failed to update group');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleAddMember = async (e) => {
-    e.preventDefault();
-    if (!newMemberEmail.trim()) return;
-
-    try {
-      await api.post(`/api/groups/${id}/members`, {
-        email: newMemberEmail.trim()
-      });
-      setNewMemberEmail('');
-      fetchGroup(); // Refresh group data
-    } catch (error) {
-      console.error('Error adding member:', error);
-      setError(error.response?.data?.error || 'Failed to add member');
     }
   };
 
@@ -246,10 +213,32 @@ const EditGroup = () => {
         fetchGroup(); // Refresh group data
       } catch (error) {
         console.error('Error removing member:', error);
-        setError(error.response?.data?.error || 'Failed to remove member');
+        // The page-level error banner is out of view down here, so alert instead
+        alert(error.response?.status === 403
+          ? 'Only group admins can remove members.'
+          : 'Failed to remove member: ' + (error.response?.data?.error || error.message));
       }
     }
   };
+
+  const handleChangeRole = async (memberId, memberName, role) => {
+    const prompt = role === 'admin'
+      ? `Make ${memberName} an admin? Admins can remove members and edit the group.`
+      : `Remove admin rights from ${memberName}?`;
+    if (!window.confirm(prompt)) return;
+    try {
+      const res = await api.put(`/api/groups/${id}/members/${memberId}/role`, { role });
+      // Only take the member list, so unsaved name/description edits survive
+      setGroup(prev => ({ ...prev, members: res.data.group.members }));
+    } catch (error) {
+      console.error('Error changing member role:', error);
+      alert('Failed to change role: ' + (error.response?.data?.error || error.message));
+    }
+  };
+
+  const isCurrentUserAdmin = !!currentUser && (group.members || []).some(
+    m => m.user === currentUser.id && m.role === 'admin'
+  );
 
   if (loading) {
     return (
@@ -305,12 +294,18 @@ const EditGroup = () => {
               <div className="photo-upload-section">
                 <div className="current-photo-preview">
                   <img 
-                    src={photoPreview || group.photoUrl || group.photo || '/background.png'} 
+                    src={(!photoRemoved && (photoPreview || group.photoUrl || group.photo)) || '/group_background.png'}
                     alt="Group banner preview"
                     className="photo-preview"
+                    onError={e => {
+                      // Fall back to the default banner if the stored photo URL is dead
+                      if (!e.currentTarget.src.endsWith('/group_background.png')) {
+                        e.currentTarget.src = '/group_background.png';
+                      }
+                    }}
                   />
                 </div>
-                <div className="photo-upload-controls">
+                <div className="photo-actions">
                   <input
                     type="file"
                     id="group-photo-upload"
@@ -319,52 +314,28 @@ const EditGroup = () => {
                     className="photo-input"
                     style={{ display: 'none' }}
                   />
-                  <label 
-                    htmlFor="group-photo-upload" 
-                    className="btn btn-primary photo-upload-btn"
-                  >
-                    <i className="fi fi-rr-camera"></i> 
-                    Choose Photo
+                  <label htmlFor="group-photo-upload" className="photo-action-btn">
+                    <i className="fi fi-rr-camera"></i>
+                    {hasSavedPhoto || photoFile ? 'Change photo' : 'Choose photo'}
                   </label>
-                  {(photoPreview || photoFile) && (
-                    <>
-                      <button 
-                        type="button"
-                        onClick={saveGroupPhoto}
-                        className="btn btn-success"
-                        disabled={uploadingPhoto}
-                      >
-                        <i className="fi fi-rr-check"></i> 
-                        {uploadingPhoto ? 'Saving...' : 'Save Photo'}
-                      </button>
-                      <button 
-                        type="button"
-                        onClick={() => {
-                          setPhotoFile(null);
-                          setPhotoPreview(group.photoUrl || group.photo || '');
-                        }}
-                        className="btn btn-secondary"
-                      >
-                        <i className="fi fi-rr-cross"></i>&nbsp;Cancel
-                      </button>
-                    </>
+                  {(photoFile || (hasSavedPhoto && !photoRemoved)) && (
+                    <button type="button" onClick={removePhoto} className="photo-action-btn danger">
+                      <i className="fi fi-rr-trash"></i>
+                      Remove
+                    </button>
                   )}
-                  {(group.photoUrl || group.photo) && !photoFile && (
-                    <button 
-                      type="button"
-                      onClick={() => {
-                        if (window.confirm('Remove group photo and use default background?')) {
-                          removeGroupPhoto();
-                        }
-                      }}
-                      className="btn btn-danger"
-                      disabled={uploadingPhoto}
-                    >
-                      <i className="fi fi-rr-trash"></i> 
-                      {uploadingPhoto ? 'Removing...' : 'Remove'}
+                  {(photoFile || photoRemoved) && (
+                    <button type="button" onClick={undoPhotoChange} className="photo-action-btn">
+                      <i className="fi fi-rr-undo"></i>
+                      Undo
                     </button>
                   )}
                 </div>
+                {(photoFile || photoRemoved) && (
+                  <div className="photo-pending-note">
+                    {photoFile ? 'New photo will be saved' : 'Photo will be removed'} when you click Save.
+                  </div>
+                )}
                 <small className="form-help">
                   Upload a group photo (max 10MB). Supported formats: JPG, PNG, GIF, WebP. Photos are stored securely and served via CDN.
                 </small>
@@ -384,51 +355,68 @@ const EditGroup = () => {
         <div className="group-members-section">
           <h2>Group Members ({group.members?.length || 0})</h2>
           
-          <form onSubmit={handleAddMember} className="add-member-form">
-            <div className="form-group">
-              <label htmlFor="newMemberEmail">Add New Member</label>
-              <div className="input-group">
-                <input
-                  type="email"
-                  id="newMemberEmail"
-                  value={newMemberEmail}
-                  onChange={(e) => setNewMemberEmail(e.target.value)}
-                  placeholder="Enter email address"
-                />
-                <button type="submit" className="btn btn-primary">
-                  Add
-                </button>
-              </div>
-            </div>
-          </form>
+          <AddMember
+            groupId={id}
+            existingMemberIds={(group.members || []).map(m => m.user)}
+            // Only take the member list, so unsaved name/description edits survive
+            onMemberAdded={updatedGroup => setGroup(prev => ({ ...prev, members: updatedGroup.members }))}
+          />
 
-          <div className="members-list">
-            {group.members?.map(member => (
-              <div key={member.user || member.id} className="member-item">
-                <div className="member-info">
-                  <span className="member-name">
-                    {member.userName || member.name || member.email || 'Unknown User'}
-                  </span>
-                  <span className="member-email">
-                    {member.email || 'No email'}
-                  </span>
-                  <span className="member-role">
-                    {member.role === 'admin' ? '👑 Admin' : '👤 Member'}
-                  </span>
-                </div>
-                <button
-                  onClick={() => handleRemoveMember(
-                    member.user || member.id, 
-                    member.userName || member.name || member.email || 'this member'
+          <ul className="add-member-options group-member-options">
+            {group.members?.map(member => {
+              const memberId = member.user || member.id;
+              const memberName = member.userName || member.name || member.email || 'Unknown User';
+              return (
+                <li key={memberId} className="add-member-option">
+                  <UserPhoto user={{ ...member, name: memberName }} />
+                  <div className="add-member-option-info">
+                    <span className="add-member-option-name">
+                      {memberName}
+                      {member.role === 'admin' && <span className="group-member-admin">👑 Admin</span>}
+                    </span>
+                    <span className="add-member-option-meta">{member.email || 'No email'}</span>
+                  </div>
+                  {isCurrentUserAdmin && (
+                    <div className="member-menu">
+                      <button
+                        type="button"
+                        className="member-menu-toggle"
+                        aria-label={`Actions for ${memberName}`}
+                        aria-expanded={openMenuId === memberId}
+                        onClick={e => {
+                          e.stopPropagation();
+                          setOpenMenuId(openMenuId === memberId ? null : memberId);
+                        }}
+                      >
+                        <i className="fi fi-rr-menu-dots-vertical"></i>
+                      </button>
+                      {openMenuId === memberId && (
+                        <div className="member-menu-dropdown" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => handleChangeRole(memberId, memberName, member.role === 'admin' ? 'member' : 'admin')}
+                          >
+                            <i className="fi fi-rr-crown"></i>
+                            {member.role === 'admin' ? 'Remove admin' : 'Make admin'}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="danger"
+                            onClick={() => handleRemoveMember(memberId, memberName)}
+                          >
+                            <i className="fi fi-rr-trash"></i>
+                            Remove from group
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
-                  className="btn btn-sm btn-danger"
-                  title={`Remove ${member.userName || member.name || member.email || 'member'}`}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-          </div>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       </div>
       

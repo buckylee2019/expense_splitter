@@ -40,7 +40,7 @@ const GroupDetails = () => {
 
       const [groupRes, expensesRes, settlementsRes, balancesRes, globalBalancesRes] = await Promise.all([
         api.get(`/api/groups/${groupId}`),
-        api.get(`/api/expenses?groupId=${groupId}&limit=20&sort=createdAt&order=desc`),
+        api.get(`/api/expenses?groupId=${groupId}&limit=20&sort=date&order=desc`),
         api.get(`/api/settlements?groupId=${groupId}`),
         api.get(`/api/balances?groupId=${groupId}${useOptimized ? '&optimized=true' : ''}`),
         api.get(`/api/balances${useOptimized ? '?optimized=true' : ''}`) // Global balances for comparison
@@ -52,7 +52,7 @@ const GroupDetails = () => {
       const expensesList = (expensesRes.data.expenses || expensesRes.data).map(e => ({
         ...e,
         type: 'expense',
-        date: e.createdAt
+        date: e.date || e.createdAt
       }));
       
       const settlementsList = (settlementsRes.data || []).map(s => ({
@@ -99,7 +99,7 @@ const GroupDetails = () => {
     try {
       setLoadingMore(true);
       const nextPage = pagination.currentPage + 1;
-      const response = await api.get(`/api/expenses?groupId=${groupId}&limit=20&sort=createdAt&order=desc&page=${nextPage}`);
+      const response = await api.get(`/api/expenses?groupId=${groupId}&limit=20&sort=date&order=desc&page=${nextPage}`);
       
       const newExpenses = response.data.expenses || response.data;
       setExpenses(prev => [...prev, ...newExpenses]);
@@ -333,11 +333,11 @@ const GroupDetails = () => {
 
   // Add manual refresh function
   // Check if current user is admin of the group
+  // Keep the modal open so several people can be added in a row. The response
+  // already has the populated member list, and a new member has no expenses
+  // yet, so there's nothing else to refetch.
   const handleMemberAdded = (updatedGroup) => {
     setGroup(updatedGroup);
-    setShowAddMember(false);
-    // Refresh all data to ensure consistency
-    fetchGroupData();
   };
 
   const handleRemoveMember = async (memberUserId) => {
@@ -970,7 +970,7 @@ const GroupDetails = () => {
                           </div>
                           {item.notes && (
                             <div className="expense-payer-amount" style={{ color: '#6b7280' }}>
-                              {item.notes}
+                              <span className="expense-payer-name">{item.notes}</span>
                             </div>
                           )}
                         </div>
@@ -1024,7 +1024,8 @@ const GroupDetails = () => {
                           <CategoryBadge category={expense.category} />
                         </div>
                         <div className="expense-payer-amount">
-                          {expense.paidByName || 'Unknown'} Paid {expense.currency || 'TWD'} {expense.amount.toFixed(0)}
+                          <span className="expense-payer-name">{expense.paidByName || 'Unknown'}</span>
+                          &nbsp;Paid {expense.currency || 'TWD'} {expense.amount.toFixed(0)}
                         </div>
                       </div>
                     </div>
@@ -1106,36 +1107,40 @@ const GroupDetails = () => {
 
               {/* Remove Member Section */}
               <div className="settings-section">
-                <h4><i className="fi fi-rr-user-remove"></i> Remove Members</h4>
-                <p>Remove members from this group</p>
-                <div className="members-management-list">
+                <h4><i className="fi fi-rr-users"></i> Members</h4>
+                <p>{isGroupAdmin() ? 'Remove members from this group' : 'Only group admins can remove members'}</p>
+                <ul className="add-member-options group-member-options">
                   {group.members.map(member => {
                     const isCurrentUser = member.user === currentUser?.id;
                     const isAdmin = member.role === 'admin';
                     const canRemove = isGroupAdmin() && !isCurrentUser && group.members.length > 1;
+                    const memberName = member.userName || member.user;
                     
                     return (
-                      <div key={member.user} className="member-management-item">
-                        <div className="member-info">
-                          <span className="member-name">
-                            {member.userName || member.user}
+                      <li key={member.user} className="add-member-option">
+                        <UserPhoto user={{ ...member, name: memberName }} />
+                        <div className="add-member-option-info">
+                          <span className="add-member-option-name">
+                            {memberName}
                             {isCurrentUser && <span className="you-indicator"> (You)</span>}
-                            {isAdmin && <span className="admin-indicator">★ Admin</span>}
+                            {isAdmin && <span className="group-member-admin">👑 Admin</span>}
                           </span>
+                          {member.email && <span className="add-member-option-meta">{member.email}</span>}
                         </div>
                         {canRemove && (
                           <button 
                             onClick={() => handleRemoveMember(member.user)}
                             className="btn btn-small btn-danger"
-                            title="Remove member"
+                            title={`Remove ${memberName}`}
+                            aria-label={`Remove ${memberName}`}
                           >
                             <i className="fi fi-rr-trash"></i>
                           </button>
                         )}
-                      </div>
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               </div>
 
               {/* Expense Splitting Settings */}
@@ -1187,8 +1192,10 @@ const GroupDetails = () => {
           <div className="modal-content">
             <AddMember 
               groupId={groupId}
+              existingMemberIds={group.members.map(m => m.user)}
               onMemberAdded={handleMemberAdded}
               onCancel={() => setShowAddMember(false)}
+              autoFocus
             />
           </div>
         </div>

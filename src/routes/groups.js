@@ -3,7 +3,7 @@ const Group = require('../models/Group');
 const User = require('../models/User');
 const Expense = require('../models/Expense');
 const { authMiddleware } = require('../utils/auth');
-const s3Service = require('../utils/s3');
+const s3Service = require('../utils/gcs');
 
 const router = express.Router();
 
@@ -12,9 +12,15 @@ const populateMemberNames = async (group) => {
   const groupData = group.toJSON ? group.toJSON() : group;
   
   const populatedMembers = [];
+  let users = new Map();
+  try {
+    users = await User.findByIds(groupData.members.map(member => member.user));
+  } catch (error) {
+    console.error('Error fetching users for group members:', error);
+  }
   for (const member of groupData.members) {
     try {
-      const user = await User.findById(member.user);
+      const user = users.get(member.user);
       populatedMembers.push({
         ...member,
         userName: user ? user.name : 'Unknown User',
@@ -51,10 +57,9 @@ router.get('/', authMiddleware, async (req, res) => {
     // Add expense count to each group
     const groupsWithCounts = await Promise.all(
       groups.map(async (group) => {
-        const expenses = await Expense.findByGroupId(group.id);
         return {
           ...group,
-          expenseCount: expenses.length
+          expenseCount: await Expense.countByGroupId(group.id)
         };
       })
     );
@@ -111,47 +116,6 @@ router.get('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-// Add member to group
-router.post('/:id/members', authMiddleware, async (req, res) => {
-  try {
-    const { email } = req.body;
-
-    const group = await Group.findById(req.params.id);
-    if (!group) {
-      return res.status(404).json({ error: 'Group not found' });
-    }
-
-    // Check if user is admin
-    if (!group.isAdmin(req.user.id)) {
-      return res.status(403).json({ error: 'Insufficient permissions' });
-    }
-
-    const userToAdd = await User.findByEmail(email);
-    if (!userToAdd) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    // Check if user is already a member
-    const isAlreadyMember = group.members.some(
-      member => member.user === userToAdd.id
-    );
-
-    if (isAlreadyMember) {
-      return res.status(400).json({ error: 'User is already a member' });
-    }
-
-    group.addMember(userToAdd.id, 'member');
-    await group.save();
-
-    res.json({
-      message: 'Member added successfully',
-      group
-    });
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-});
-
 // Get group expenses
 router.get('/:id/expenses', authMiddleware, async (req, res) => {
   try {
@@ -175,30 +139,25 @@ router.get('/:id/expenses', authMiddleware, async (req, res) => {
   }
 });
 
-// Add member to group
+// Add member to group, by userId (from contacts/search) or by email
 router.post('/:id/members', authMiddleware, async (req, res) => {
   try {
-    const { email } = req.body;
+    const { userId, email } = req.body;
 
-    if (!email) {
-      return res.status(400).json({ error: 'Email is required' });
+    if (!userId && !email) {
+      return res.status(400).json({ error: 'userId or email is required' });
     }
 
-    // Find the group
+    // Any member can add people; removing members stays admin-only
     const group = await Group.findByUserIdAndGroupId(req.user.id, req.params.id);
     if (!group) {
       return res.status(404).json({ error: 'Group not found or user not a member' });
     }
 
-    // Check if user is admin of the group
-    if (!group.isAdmin(req.user.id)) {
-      return res.status(403).json({ error: 'Only group admins can add members' });
-    }
-
     // Find the user to add
-    const userToAdd = await User.findByEmail(email);
+    const userToAdd = userId ? await User.findById(userId) : await User.findByEmail(email);
     if (!userToAdd) {
-      return res.status(404).json({ error: 'User not found with this email' });
+      return res.status(404).json({ error: userId ? 'User not found' : 'User not found with this email' });
     }
 
     // Check if user is already a member
@@ -372,6 +331,45 @@ router.delete('/:id/members/:memberId', authMiddleware, async (req, res) => {
   }
 });
 
+// Change a member's role (admin <-> member)
+router.put('/:id/members/:memberId/role', authMiddleware, async (req, res) => {
+  try {
+    const { role } = req.body;
+    if (!['admin', 'member'].includes(role)) {
+      return res.status(400).json({ error: "role must be 'admin' or 'member'" });
+    }
+
+    const group = await Group.findById(req.params.id);
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found' });
+    }
+
+    if (!group.isAdmin(req.user.id)) {
+      return res.status(403).json({ error: 'Only group admins can change roles' });
+    }
+
+    const member = group.members.find(m => m.user === req.params.memberId);
+    if (!member) {
+      return res.status(404).json({ error: 'Member not found in this group' });
+    }
+
+    const admins = group.members.filter(m => m.role === 'admin');
+    if (member.role === 'admin' && role === 'member' && admins.length === 1) {
+      return res.status(400).json({ error: 'Cannot demote the last admin of the group' });
+    }
+
+    member.role = role;
+    await group.save();
+
+    res.json({
+      message: 'Member role updated',
+      group: await populateMemberNames(group)
+    });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
 // Update group photo
 router.put('/:id/photo', authMiddleware, async (req, res) => {
   try {
@@ -414,7 +412,7 @@ router.put('/:id/photo', authMiddleware, async (req, res) => {
     
     try {
       // Delete old photo if it exists
-      if (group.photoUrl && group.photoUrl.includes(process.env.PHOTOS_CLOUDFRONT_DOMAIN)) {
+      if (group.photoUrl && group.photoUrl.includes(process.env.PHOTOS_BASE_URL)) {
         console.log('Deleting old photo:', group.photoUrl);
         await s3Service.deleteGroupPhoto(group.photoUrl);
       }
@@ -485,7 +483,7 @@ router.delete('/:id/photo', authMiddleware, async (req, res) => {
     }
 
     // Delete photo from S3 if it exists
-    if (group.photoUrl && group.photoUrl.includes(process.env.PHOTOS_CLOUDFRONT_DOMAIN)) {
+    if (group.photoUrl && group.photoUrl.includes(process.env.PHOTOS_BASE_URL)) {
       console.log('Deleting photo from S3:', group.photoUrl);
       await s3Service.deleteGroupPhoto(group.photoUrl);
     }
