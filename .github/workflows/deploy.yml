@@ -1,0 +1,157 @@
+name: Deploy to GCP
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'What to deploy'
+        type: choice
+        default: 'all'
+        options:
+          - all
+          - backend
+          - frontend
+      run_tests:
+        description: 'Run backend unit tests before deploying'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT_ID: bucky-day-1
+  GCP_REGION: asia-east1
+  AR_REPO: expense-splitter
+  CLOUD_RUN_SERVICE: expense-splitter
+  WIF_PROVIDER: projects/682757848702/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+  DEPLOY_SA: expense-splitter-app-deployer@bucky-day-1.iam.gserviceaccount.com
+
+jobs:
+  test:
+    name: Pre-deploy Tests
+    if: ${{ inputs.run_tests }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+  deploy-backend:
+    name: Deploy Backend (Cloud Run)
+    needs: [test]
+    if: ${{ !cancelled() && (needs.test.result == 'success' || needs.test.result == 'skipped') && (inputs.target == 'all' || inputs.target == 'backend') }}
+    runs-on: ubuntu-latest
+    outputs:
+      api_url: ${{ steps.describe.outputs.api_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${{ env.GCP_REGION }}-docker.pkg.dev" --quiet
+
+      - name: Build and push Docker image
+        run: |
+          IMAGE="${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/api"
+          docker build -t "${IMAGE}:${{ github.sha }}" -t "${IMAGE}:latest" .
+          docker push "${IMAGE}:${{ github.sha }}"
+          docker push "${IMAGE}:latest"
+
+      - name: Update Cloud Run service
+        run: |
+          IMAGE="${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/api:${{ github.sha }}"
+          gcloud run services update "${{ env.CLOUD_RUN_SERVICE }}" \
+            --image="${IMAGE}" \
+            --region="${{ env.GCP_REGION }}" \
+            --project="${{ env.GCP_PROJECT_ID }}" \
+            --quiet
+
+      - name: Fetch Cloud Run URL and verify health
+        id: describe
+        run: |
+          API_URL=$(gcloud run services describe "${{ env.CLOUD_RUN_SERVICE }}" \
+            --region="${{ env.GCP_REGION }}" \
+            --project="${{ env.GCP_PROJECT_ID }}" \
+            --format='value(status.url)')
+          echo "api_url=${API_URL}" >> "$GITHUB_OUTPUT"
+          curl -sf "${API_URL}/health"
+
+  deploy-frontend:
+    name: Deploy Frontend (Firebase Hosting)
+    needs: [test, deploy-backend]
+    if: ${{ !cancelled() && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped') && (inputs.target == 'all' || inputs.target == 'frontend') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Resolve Cloud Run API URL
+        id: api
+        run: |
+          API_URL="${{ needs.deploy-backend.outputs.api_url }}"
+          if [ -z "${API_URL}" ]; then
+            API_URL=$(gcloud run services describe "${{ env.CLOUD_RUN_SERVICE }}" \
+              --region="${{ env.GCP_REGION }}" \
+              --project="${{ env.GCP_PROJECT_ID }}" \
+              --format='value(status.url)')
+          fi
+          if [ -z "${API_URL}" ]; then
+            echo "ERROR: Could not resolve Cloud Run URL"
+            exit 1
+          fi
+          echo "Resolved API_URL=${API_URL}"
+          echo "url=${API_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Install frontend dependencies and build
+        working-directory: frontend
+        env:
+          REACT_APP_API_URL: ${{ steps.api.outputs.url }}
+          CI: 'false'
+        run: |
+          npm ci
+          npm run build
+          if grep -q "CLOUD_RUN_URL_PLACEHOLDER" build/static/js/*.js; then
+            echo "ERROR: Placeholder API URL leaked into production bundle"
+            exit 1
+          fi
+
+      - name: Deploy to Firebase Hosting
+        run: npx --yes firebase-tools deploy --only hosting --project "${{ env.GCP_PROJECT_ID }}" --non-interactive
