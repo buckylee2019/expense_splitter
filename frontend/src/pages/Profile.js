@@ -60,9 +60,9 @@ const Profile = () => {
   const handlePhotoChange = (e) => {
     const file = e.target.files[0];
     if (file) {
-      // Check file size (limit to 2MB)
+      // Check file size (limit to 5MB)
       if (file.size > 5 * 1024 * 1024) {
-        setError('Photo size must be less than 2MB');
+        setError('Photo size must be less than 5MB');
         return;
       }
 
@@ -113,41 +113,25 @@ const Profile = () => {
       
       // If there's a new photo, convert it to base64
       if (photoFile) {
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-          updatedFormData.avatar = e.target.result;
-          
-          const response = await api.put('/api/users/profile', updatedFormData);
-          setUser(response.data.user);
-          updateUser(response.data.user); // Update AuthContext with fresh user data
-          // Update form data with the new avatarUrl from response
-          setFormData(prev => ({
-            ...prev,
-            avatar: response.data.user.avatarUrl || response.data.user.avatar || ''
-          }));
-          // Update photo preview with the new S3 URL
-          setPhotoPreview(response.data.user.avatarUrl || response.data.user.avatar || '');
-          setPhotoFile(null); // Clear the file input
-          setSuccess('Profile updated successfully!');
-          
-          // Clear the photo file after successful upload
-          setPhotoFile(null);
-          
-          // Clear success message after 3 seconds
-          setTimeout(() => setSuccess(''), 3000);
-          setSubmitting(false);
-        };
-        reader.readAsDataURL(photoFile);
-      } else {
-        const response = await api.put('/api/users/profile', updatedFormData);
-        setUser(response.data.user);
-        updateUser(response.data.user); // Update AuthContext with fresh user data
-        setSuccess('Profile updated successfully!');
-        
-        // Clear success message after 3 seconds
-        setTimeout(() => setSuccess(''), 3000);
-        setSubmitting(false);
+        updatedFormData.avatar = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => resolve(ev.target.result);
+          reader.onerror = () => reject(new Error('Failed to read image file'));
+          reader.readAsDataURL(photoFile);
+        });
       }
+
+      const response = await api.put('/api/users/profile', updatedFormData);
+      setUser(response.data.user);
+      updateUser(response.data.user);
+      setFormData(prev => ({
+        ...prev,
+        avatar: response.data.user.avatarUrl || response.data.user.avatar || ''
+      }));
+      setPhotoPreview(response.data.user.avatarUrl || response.data.user.avatar || '');
+      setPhotoFile(null);
+      setSuccess('Profile updated successfully!');
+      setTimeout(() => setSuccess(''), 3000);
       
     } catch (err) {
       console.error('Error updating profile:', err);

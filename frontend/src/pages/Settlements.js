@@ -74,48 +74,56 @@ const Settlements = () => {
   };
 
   const handleGroupChange = async (groupId) => {
+    if (!groupId) {
+      setSelectedGroup(null);
+      setFormData(prev => ({
+        ...prev,
+        groupId: '',
+        toUserId: '',
+        amount: '',
+        notes: ''
+      }));
+      return;
+    }
+
     try {
       // Get group details with member names
       const groupResponse = await api.get(`/api/groups/${groupId}`);
-      setSelectedGroup(groupResponse.data);
+      const groupData = groupResponse.data;
+      setSelectedGroup(groupData);
       
       // Get balances for this specific group
       const balancesResponse = await api.get(`/api/balances?groupId=${groupId}`);
       const groupBalances = balancesResponse.data.balances || [];
       
       // Reset form data
-      setFormData({
-        fromUserId: currentUser?.id || '',
-        toUserId: '',
-        amount: '',
-        currency: 'TWD',
-        groupId,
-        method: 'cash',
-        notes: '',
-        isThirdPartySettlement: false
-      });
+      let nextToUserId = '';
+      let nextAmount = '';
+      let nextNotes = '';
       
       // If there are balances, suggest the first one
       if (groupBalances.length > 0) {
         const firstBalance = groupBalances[0];
         
         if (firstBalance.type === 'you_owe') {
-          // You owe someone else
-          const userName = selectedGroup?.members?.find(m => m.user === firstBalance.user.id)?.userName || 
-                          selectedGroup?.members?.find(m => m.user === firstBalance.user.id)?.name || 
-                          selectedGroup?.members?.find(m => m.user === firstBalance.user.id)?.email || 
-                          firstBalance.user.id;
-          
-          setFormData(prev => ({
-            ...prev,
-            toUserId: firstBalance.user.id,
-            amount: firstBalance.amount.toFixed(2),
-            notes: `Settling balance with ${userName}`
-          }));
-        } else {
-          // Someone owes you - don't auto-fill as they should be the one paying
+          const member = groupData?.members?.find(m => m.user === firstBalance.user.id);
+          const userName = member?.userName || member?.name || member?.email || firstBalance.user.name || firstBalance.user.id;
+          nextToUserId = firstBalance.user.id;
+          nextAmount = firstBalance.amount.toFixed(2);
+          nextNotes = `Settling balance with ${userName}`;
         }
       }
+
+      setFormData({
+        fromUserId: currentUser?.id || '',
+        toUserId: nextToUserId,
+        amount: nextAmount,
+        currency: 'TWD',
+        groupId,
+        method: 'cash',
+        notes: nextNotes,
+        isThirdPartySettlement: false
+      });
     } catch (err) {
       console.error('Error loading group data:', err);
       setError('Failed to load group data');
@@ -195,47 +203,50 @@ const Settlements = () => {
 
   const handleEditSettlement = async (settlement) => {
     console.log('Edit settlement:', settlement);
-    const group = groups.find(g => g.id === settlement.group);
-    console.log('Group found:', group);
-    
-    // Fetch user details for group members
-    const membersWithNames = await Promise.all(
-      group.members.map(async (member) => {
-        console.log('Processing member:', member);
-        try {
-          const userResponse = await api.get(`/api/users/${member.user}`);
-          console.log('User API response:', userResponse.data);
-          const memberWithName = {
-            ...member,
-            userName: userResponse.data.name || userResponse.data.email
-          };
-          console.log('Member with name:', memberWithName);
-          return memberWithName;
-        } catch (error) {
-          console.error('Error fetching user:', member.user, error);
-          return {
-            ...member,
-            userName: member.user
-          };
-        }
-      })
-    );
-    
-    console.log('Final membersWithNames:', membersWithNames);
-    
-    setEditingSettlement(settlement);
-    setSelectedGroup(group);
-    setGroupMembers(membersWithNames);
-    setEditFormData({
-      fromUserId: settlement.from,
-      toUserId: settlement.to,
-      amount: settlement.amount.toString(),
-      currency: settlement.currency || 'TWD',
-      groupId: settlement.group,
-      method: settlement.method || 'cash',
-      notes: settlement.notes || '',
-      isThirdPartySettlement: settlement.from !== currentUser?.id
-    });
+    try {
+      let group = groups.find(g => g.id === settlement.group);
+      if (!group) {
+        const groupResponse = await api.get(`/api/groups/${settlement.group}`);
+        group = groupResponse.data;
+      }
+
+      // Fetch user details for group members if not already populated
+      const membersWithNames = await Promise.all(
+        (group?.members || []).map(async (member) => {
+          if (member.userName) return member;
+          try {
+            const userResponse = await api.get(`/api/users/${member.user}`);
+            return {
+              ...member,
+              userName: userResponse.data.name || userResponse.data.email
+            };
+          } catch (error) {
+            console.error('Error fetching user:', member.user, error);
+            return {
+              ...member,
+              userName: member.user
+            };
+          }
+        })
+      );
+
+      setEditingSettlement(settlement);
+      setSelectedGroup(group);
+      setGroupMembers(membersWithNames);
+      setEditFormData({
+        fromUserId: settlement.from,
+        toUserId: settlement.to,
+        amount: settlement.amount.toString(),
+        currency: settlement.currency || 'TWD',
+        groupId: settlement.group,
+        method: settlement.method || 'cash',
+        notes: settlement.notes || '',
+        isThirdPartySettlement: settlement.from !== currentUser?.id
+      });
+    } catch (err) {
+      console.error('Error opening edit settlement:', err);
+      setError('Failed to load group members for settlement');
+    }
   };
 
   const handleUpdateSettlement = async (e) => {
@@ -268,6 +279,7 @@ const Settlements = () => {
   };
 
   const handleSubmit = async (e) => {
+    e.preventDefault();
     setError('');
     setSuccessMessage('');
     setLoading(true);
@@ -348,8 +360,9 @@ const Settlements = () => {
                         <span className="date">
                           {new Date(settlement.settledAt).toLocaleDateString()}
                         </span>
-                        {(settlement.recordedBy === currentUser?.id || settlement.from === currentUser?.id || settlement.to === currentUser?.id) && (
+                        {settlement.recordedBy === currentUser?.id && (
                           <button
+                            type="button"
                             onClick={() => handleEditSettlement(settlement)}
                             className="btn btn-sm btn-secondary edit-settlement-btn"
                             title="Edit settlement"
@@ -358,6 +371,7 @@ const Settlements = () => {
                           </button>
                         )}
                         <button
+                          type="button"
                           onClick={() => handleDeleteSettlement(settlement.id)}
                           className="btn btn-sm btn-danger delete-settlement-btn"
                           title="Delete settlement"

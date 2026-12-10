@@ -8,21 +8,28 @@ const MultiplePaidByPopup = ({
   currentUser,
   totalAmount,
   currency,
+  initialPayers = [],
   onSave
 }) => {
   const [payers, setPayers] = useState([]);
 
-  // Initialize payers when popup opens
+  // Initialize payers when popup opens, preserving any previously entered amounts
   useEffect(() => {
     if (isOpen && members) {
-      const initialPayers = members.map(member => ({
-        userId: member.user,
-        amount: 0,
-        included: false
-      }));
-      setPayers(initialPayers);
+      const initialMap = new Map(
+        (initialPayers || []).map(p => [p.userId, Number(p.amount) || 0])
+      );
+      const initialState = members.map(member => {
+        const amt = initialMap.get(member.user) || 0;
+        return {
+          userId: member.user,
+          amount: amt,
+          included: amt > 0
+        };
+      });
+      setPayers(initialState);
     }
-  }, [isOpen, members]);
+  }, [isOpen, members, initialPayers]);
 
   if (!isOpen) return null;
 
@@ -59,9 +66,10 @@ const MultiplePaidByPopup = ({
 
   const getCurrencySymbol = (curr) => {
     switch(curr) {
-      case 'TWD': return '¥';
+      case 'TWD': return 'NT$';
       case 'USD': return '$';
       case 'EUR': return '€';
+      case 'GBP': return '£';
       case 'JPY': return '¥';
       default: return curr;
     }
@@ -72,7 +80,7 @@ const MultiplePaidByPopup = ({
       <div className="popup-selector enter-paid-amounts-popup">
         <div className="popup-header">
           <div className="header-left">
-            <button className="back-button" onClick={onClose}>
+            <button type="button" className="back-button" onClick={onClose}>
               <i className="fi fi-rr-angle-left"></i>
             </button>
           </div>
@@ -81,6 +89,7 @@ const MultiplePaidByPopup = ({
           </div>
           <div className="header-right">
             <button 
+              type="button"
               className={`done-button ${!isValid ? 'disabled' : ''}`}
               onClick={handleDone}
               disabled={!isValid}
@@ -117,7 +126,7 @@ const MultiplePaidByPopup = ({
                     </div>
                     <div className="member-details">
                       <span className="member-name">
-                        {isCurrentUser ? 'Buttchick' : displayName}
+                        {displayName}{isCurrentUser ? ' (You)' : ''}
                       </span>
                     </div>
                   </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import UserPhoto from './UserPhoto';
 
 const SplitConfigPopup = ({ 
@@ -17,6 +17,12 @@ const SplitConfigPopup = ({
   isValid
 }) => {
   const [activeTab, setActiveTab] = useState(formData.splitType);
+
+  useEffect(() => {
+    if (isOpen && ['equal', 'weight', 'custom'].includes(formData.splitType)) {
+      setActiveTab(formData.splitType);
+    }
+  }, [isOpen, formData.splitType]);
 
   if (!isOpen) return null;
 
@@ -59,7 +65,7 @@ const SplitConfigPopup = ({
           <div className="header-left">
             <h3>Split Configuration</h3>
           </div>
-          <button className="popup-close" onClick={onClose}>
+          <button type="button" className="popup-close" onClick={onClose}>
             <i className="fi fi-rr-cross"></i>
           </button>
         </div>
@@ -68,6 +74,7 @@ const SplitConfigPopup = ({
         <div className="split-tabs">
           {splitTypes.map((type) => (
             <button
+              type="button"
               key={type.value}
               className={`split-tab ${activeTab === type.value ? 'active' : ''}`}
               onClick={() => handleTabChange(type.value)}
@@ -89,20 +96,37 @@ const SplitConfigPopup = ({
           {/* Equal Split Controls */}
           {activeTab === 'equal' && (
             <div className="equal-split-controls">
-              <button
-                type="button"
-                className="deselect-all-btn"
-                onClick={() => {
-                  splits.forEach(split => {
-                    if (split.included) {
-                      onMemberToggle(split.userId);
-                    }
-                  });
-                }}
-              >
-                <i className="fi fi-rr-square"></i>
-                Deselect All
-              </button>
+              {splits.some(s => s.included) ? (
+                <button
+                  type="button"
+                  className="deselect-all-btn"
+                  onClick={() => {
+                    splits.forEach(split => {
+                      if (split.included) {
+                        onMemberToggle(split.userId);
+                      }
+                    });
+                  }}
+                >
+                  <i className="fi fi-rr-square"></i>
+                  Deselect All
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="deselect-all-btn"
+                  onClick={() => {
+                    splits.forEach(split => {
+                      if (!split.included) {
+                        onMemberToggle(split.userId);
+                      }
+                    });
+                  }}
+                >
+                  <i className="fi fi-rr-checkbox"></i>
+                  Select All
+                </button>
+              )}
             </div>
           )}
           
@@ -171,11 +195,15 @@ const SplitConfigPopup = ({
                             <span className="member-name">
                               {member ? member.userName || member.user : `Member ${index + 1}`}
                             </span>
-                            {activeTab === 'weight' && (
-                              <span className="weight-shares-info">
-                                {weight} share{weight !== 1 ? 's' : ''} ({((weight / weights.reduce((sum, w) => sum + w.weight, 0)) * 100).toFixed(1)}%)
-                              </span>
-                            )}
+                            {activeTab === 'weight' && (() => {
+                              const totalWeight = weights.reduce((sum, w) => sum + w.weight, 0);
+                              const pct = totalWeight > 0 ? ((weight / totalWeight) * 100).toFixed(1) : '0.0';
+                              return (
+                                <span className="weight-shares-info">
+                                  {weight} share{weight !== 1 ? 's' : ''} ({pct}%)
+                                </span>
+                              );
+                            })()}
                           </div>
                           <div className="amount-display">
                             {activeTab === 'custom' ? (

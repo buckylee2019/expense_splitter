@@ -32,7 +32,7 @@ const Groups = () => {
         setGroups(groups.filter(group => group.id !== groupId));
       } catch (error) {
         console.error('Error deleting group:', error);
-        setError('Failed to delete group');
+        setError(error.response?.data?.error || 'Failed to delete group');
       }
     }
   };

@@ -43,9 +43,17 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
           
           // Get payer details
           let payerName = '';
-          if (expense.paidBy) {
+          let userPaidAmount = 0;
+          if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
+            payerName = `${expense.paidBy.length} people`;
+            const userPayer = expense.paidBy.find(p => p.userId === userId);
+            userPaidAmount = userPayer ? (Number(userPayer.amount) || 0) : 0;
+          } else if (expense.paidBy) {
             const payer = await User.findById(expense.paidBy);
             payerName = payer ? (payer.name || payer.email) : '';
+            if (expense.paidBy === userId) {
+              userPaidAmount = expense.amount;
+            }
           }
           
           // Find user's split amount
@@ -75,7 +83,8 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
             groupName,
             payerName,
             userAmount,
-            isPaidByUser: expense.paidBy === userId
+            userPaidAmount,
+            isPaidByUser: userPaidAmount > 0
           };
         } catch (error) {
           console.error('Error processing expense:', error);
@@ -113,7 +122,7 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
       totals.count += 1;
       totals.totalAmount += amount; // User's share
       if (expense.isPaidByUser) {
-        totals.totalPaid += expense.amount; // What user paid
+        totals.totalPaid += expense.userPaidAmount !== undefined ? expense.userPaidAmount : expense.amount; // What user paid
       }
 
       if (!summary.byCategory[category]) {

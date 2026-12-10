@@ -166,10 +166,10 @@ const ImageCropper = ({ imageSrc, onCropComplete, onCancel, aspectRatio = 16 / 9
         />
         
         <div className="cropper-actions">
-          <button onClick={onCancel} className="button secondary">
+          <button type="button" onClick={onCancel} className="button secondary">
             取消
           </button>
-          <button onClick={handleCrop} className="button primary">
+          <button type="button" onClick={handleCrop} className="button primary">
             確認裁切
           </button>
         </div>

@@ -65,8 +65,10 @@ class Expense {
   }
 
   static involvesUser(expense, userId) {
-    const isPayer = expense.paidBy === userId;
-    const isInSplits = expense.splits.some(split =>
+    const isPayer = Array.isArray(expense.paidBy)
+      ? expense.paidBy.some(payer => payer.userId === userId)
+      : expense.paidBy === userId;
+    const isInSplits = (expense.splits || []).some(split =>
       split.user === userId || split.userId === userId
     );
     return isPayer || isInSplits;
@@ -84,12 +86,7 @@ class Expense {
       }
     }
 
-    const isRelated = expense.paidBy === userId ||
-                     expense.splits.some(split =>
-                       split.user === userId || split.userId === userId
-                     );
-
-    return isRelated ? expense : null;
+    return Expense.involvesUser(expense, userId) ? expense : null;
   }
 
   static async findByGroupId(groupId) {
@@ -245,13 +242,7 @@ class Expense {
     snapshot.forEach(doc => items.push(doc.data()));
 
     // Filter by user involvement
-    items = items.filter(item => {
-      const isPayer = item.paidBy === userId;
-      const isInSplits = (item.splits || []).some(split =>
-        split.user === userId || split.userId === userId
-      );
-      return isPayer || isInSplits;
-    });
+    items = items.filter(item => Expense.involvesUser(item, userId));
 
     // Sort
     items.sort((a, b) => {

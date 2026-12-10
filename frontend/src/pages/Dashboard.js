@@ -249,6 +249,7 @@ const Dashboard = () => {
                             className="button primary small"
                             onClick={(e) => {
                               e.preventDefault();
+                              e.stopPropagation();
                               handleGroupSettleClick(groupBalance);
                             }}
                             title="Settle all balances in this group"

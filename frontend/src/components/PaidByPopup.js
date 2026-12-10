@@ -35,7 +35,7 @@ const PaidByPopup = ({
           <div className="header-left">
             <h3>Choose payer</h3>
           </div>
-          <button className="popup-close" onClick={onClose}>
+          <button type="button" className="popup-close" onClick={onClose}>
             <i className="fi fi-rr-cross"></i>
           </button>
         </div>

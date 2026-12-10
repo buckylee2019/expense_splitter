@@ -12,6 +12,7 @@ import ReceiptItemsEditor from '../components/ReceiptItemsEditor';
 import { compressImage } from '../utils/imageUtils';
 import { computeItemizedSplits } from '../utils/itemizedSplit';
 import { netOfRefund, cleanTaxRefund } from '../utils/taxRefund';
+import { computeEqualSplits, computeWeightedSplits } from '../utils/splitUtils';
 
 const AddExpense = () => {
   const { groupId } = useParams();
@@ -159,29 +160,17 @@ const AddExpense = () => {
   };
 
   const handleMemberToggle = (userId) => {
-    setSplits(prev => prev.map(split => 
-      split.userId === userId 
-        ? { ...split, included: !split.included }
-        : split
-    ));
-    
-    // Recalculate equal splits after toggling
-    if (formData.splitType === 'equal') {
-      const amount = parseFloat(formData.amount) || 0;
-      setTimeout(() => calculateEqualSplits(amount), 0); // Use setTimeout to ensure state is updated
-    }
+    const amount = parseFloat(formData.amount) || 0;
+    setSplits(prev => {
+      const toggled = prev.map(split =>
+        split.userId === userId ? { ...split, included: !split.included } : split
+      );
+      return formData.splitType === 'equal' ? computeEqualSplits(toggled, amount) : toggled;
+    });
   };
 
   const calculateEqualSplits = (totalAmount) => {
-    setSplits(prev => {
-      const includedMembers = prev.filter(split => split.included);
-      const equalAmount = includedMembers.length > 0 ? totalAmount / includedMembers.length : 0;
-      
-      return prev.map(split => ({
-        ...split,
-        amount: split.included ? equalAmount : 0
-      }));
-    });
+    setSplits(prev => computeEqualSplits(prev, totalAmount));
   };
 
   const handleSplitTypeChange = (e) => {
@@ -203,47 +192,19 @@ const AddExpense = () => {
     }
   };
 
-  const calculateWeightedSplits = (totalAmount) => {
-    const totalWeight = weights.reduce((sum, weight) => sum + weight.weight, 0);
-    
-    if (totalWeight === 0) return;
-    
-    setSplits(prev => prev.map(split => {
-      const weight = weights.find(w => w.userId === split.userId)?.weight || 1;
-      const weightedAmount = (totalAmount * weight) / totalWeight;
-      return {
-        ...split,
-        amount: Math.round(weightedAmount * 100) / 100 // Round to 2 decimal places
-      };
-    }));
+  const calculateWeightedSplits = (totalAmount, nextWeights = weights) => {
+    setSplits(prev => computeWeightedSplits(prev, nextWeights, totalAmount));
   };
 
   const handleWeightChange = (userId, newWeight) => {
     const weight = Math.max(0, parseFloat(newWeight) || 0);
-    
-    setWeights(prev => prev.map(w => 
+    const updatedWeights = weights.map(w =>
       w.userId === userId ? { ...w, weight } : w
-    ));
+    );
+    setWeights(updatedWeights);
 
-    // Recalculate splits if in weight mode
     if (formData.splitType === 'weight') {
-      const amount = parseFloat(formData.amount) || 0;
-      // Update weights first, then calculate
-      const updatedWeights = weights.map(w => 
-        w.userId === userId ? { ...w, weight } : w
-      );
-      const totalWeight = updatedWeights.reduce((sum, w) => sum + w.weight, 0);
-      
-      if (totalWeight > 0) {
-        setSplits(prev => prev.map(split => {
-          const userWeight = updatedWeights.find(w => w.userId === split.userId)?.weight || 0;
-          const weightedAmount = (amount * userWeight) / totalWeight;
-          return {
-            ...split,
-            amount: Math.round(weightedAmount * 100) / 100
-          };
-        }));
-      }
+      calculateWeightedSplits(parseFloat(formData.amount) || 0, updatedWeights);
     }
   };
 
@@ -260,7 +221,6 @@ const AddExpense = () => {
 
   // Handle multiple payers
   const handleMultiplePayers = () => {
-    setIsMultiplePayers(true);
     setShowMultiplePaidByPopup(true);
   };
 
@@ -501,7 +461,7 @@ const AddExpense = () => {
               onChange={handleChange}
               required
               min="0"
-              step="1"
+              step="any"
               placeholder="0.00"
             />
           </div>
@@ -758,6 +718,7 @@ const AddExpense = () => {
         currentUser={currentUser}
         totalAmount={parseFloat(formData.amount) || 0}
         currency={formData.currency}
+        initialPayers={multiplePayers}
         onSave={handleMultiplePayersSave}
       />
     </div>
