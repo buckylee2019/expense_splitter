@@ -47,7 +47,7 @@ const CategoryPopup = ({ isOpen, onClose, selectedValue, onSelect }) => {
         <div className="popup-header">
           <div className="header-left">
             {selectedCategory && (
-              <button className="back-btn" onClick={handleBack}>
+              <button type="button" className="back-btn" onClick={handleBack}>
                 <i className="fi fi-rr-angle-left"></i>
               </button>
             )}
@@ -55,7 +55,7 @@ const CategoryPopup = ({ isOpen, onClose, selectedValue, onSelect }) => {
               {selectedCategory ? `${getCategoryIcon(selectedCategory)} ${selectedCategory}` : 'Select Category'}
             </h3>
           </div>
-          <button className="popup-close" onClick={onClose}>
+          <button type="button" className="popup-close" onClick={onClose}>
             <i className="fi fi-rr-cross"></i>
           </button>
         </div>

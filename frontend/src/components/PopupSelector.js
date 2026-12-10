@@ -39,7 +39,7 @@ const PopupSelector = ({
       <div className="popup-selector">
         <div className="popup-header">
           <h3>{title}</h3>
-          <button className="popup-close" onClick={onClose}>
+          <button type="button" className="popup-close" onClick={onClose}>
             <i className="fi fi-rr-cross"></i>
           </button>
         </div>

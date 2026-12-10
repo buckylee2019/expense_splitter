@@ -227,7 +227,6 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-module.exports = router;
 // Update group
 router.put('/:id', authMiddleware, async (req, res) => {
   try {
@@ -252,43 +251,6 @@ router.put('/:id', authMiddleware, async (req, res) => {
     res.json({
       message: 'Group updated successfully',
       group
-    });
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-});
-
-// Delete group
-router.delete('/:id', authMiddleware, async (req, res) => {
-  try {
-    const group = await Group.findById(req.params.id);
-
-    if (!group) {
-      return res.status(404).json({ error: 'Group not found' });
-    }
-
-    // Check if user is admin
-    if (!group.isAdmin(req.user.id)) {
-      return res.status(403).json({ error: 'Insufficient permissions' });
-    }
-
-    // Check if group has expenses
-    const expenses = await Expense.findByGroupId(req.params.id);
-    if (expenses.length > 0) {
-      return res.status(400).json({ 
-        error: 'Cannot delete group with existing expenses. Please delete all expenses first.' 
-      });
-    }
-
-    // Remove group from all members' user profiles
-    for (const member of group.members) {
-      await User.removeFromGroup(member.user, req.params.id);
-    }
-
-    await group.delete();
-
-    res.json({
-      message: 'Group deleted successfully'
     });
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -513,3 +475,5 @@ router.delete('/:id/photo', authMiddleware, async (req, res) => {
     });
   }
 });
+
+module.exports = router;

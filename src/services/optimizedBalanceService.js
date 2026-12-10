@@ -118,7 +118,13 @@ const calculateNetBalances = async (userId, groupId = null) => {
   // Get all users involved in these expenses
   const allUserIds = new Set();
   expenses.forEach(expense => {
-    allUserIds.add(expense.paidBy);
+    if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
+      expense.paidBy.forEach(payer => {
+        if (payer.userId) allUserIds.add(payer.userId);
+      });
+    } else if (expense.paidBy) {
+      allUserIds.add(expense.paidBy);
+    }
     expense.splits.forEach(split => {
       allUserIds.add(split.user || split.userId);
     });
@@ -133,7 +139,6 @@ const calculateNetBalances = async (userId, groupId = null) => {
   // Calculate net balances from expenses
   expenses.forEach(expense => {
     const currency = expense.currency || 'TWD';
-    const payerId = expense.paidBy;
     
     // Initialize currency for all users if not exists
     Array.from(allUserIds).forEach(uid => {
@@ -142,13 +147,23 @@ const calculateNetBalances = async (userId, groupId = null) => {
       }
     });
     
-    // Payer gets credited for the total amount
-    netBalances[payerId][currency] += expense.amount;
+    // Payers get credited for what they paid
+    if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
+      expense.paidBy.forEach(payer => {
+        if (payer.userId && netBalances[payer.userId]) {
+          netBalances[payer.userId][currency] += Number(payer.amount) || 0;
+        }
+      });
+    } else if (expense.paidBy && netBalances[expense.paidBy]) {
+      netBalances[expense.paidBy][currency] += expense.amount;
+    }
     
     // Each person in splits gets debited for their share
     expense.splits.forEach(split => {
       const splitUserId = split.user || split.userId;
-      netBalances[splitUserId][currency] -= split.amount;
+      if (splitUserId && netBalances[splitUserId]) {
+        netBalances[splitUserId][currency] -= split.amount;
+      }
     });
   });
 
@@ -330,7 +345,13 @@ const getGroupOptimizedTransfers = async (groupId) => {
     // Get all users in the group
     const allUserIds = new Set();
     expenses.forEach(expense => {
-      allUserIds.add(expense.paidBy);
+      if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
+        expense.paidBy.forEach(payer => {
+          if (payer.userId) allUserIds.add(payer.userId);
+        });
+      } else if (expense.paidBy) {
+        allUserIds.add(expense.paidBy);
+      }
       expense.splits.forEach(split => {
         allUserIds.add(split.user || split.userId);
       });
@@ -345,7 +366,6 @@ const getGroupOptimizedTransfers = async (groupId) => {
     // Process expenses
     expenses.forEach(expense => {
       const currency = expense.currency || 'TWD';
-      const payerId = expense.paidBy;
       
       Array.from(allUserIds).forEach(uid => {
         if (!netBalances[uid][currency]) {
@@ -353,11 +373,21 @@ const getGroupOptimizedTransfers = async (groupId) => {
         }
       });
       
-      netBalances[payerId][currency] += expense.amount;
+      if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
+        expense.paidBy.forEach(payer => {
+          if (payer.userId && netBalances[payer.userId]) {
+            netBalances[payer.userId][currency] += Number(payer.amount) || 0;
+          }
+        });
+      } else if (expense.paidBy && netBalances[expense.paidBy]) {
+        netBalances[expense.paidBy][currency] += expense.amount;
+      }
       
       expense.splits.forEach(split => {
         const splitUserId = split.user || split.userId;
-        netBalances[splitUserId][currency] -= split.amount;
+        if (splitUserId && netBalances[splitUserId]) {
+          netBalances[splitUserId][currency] -= split.amount;
+        }
       });
     });
     

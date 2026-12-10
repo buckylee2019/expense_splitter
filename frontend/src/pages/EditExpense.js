@@ -11,6 +11,7 @@ import { toDatetimeLocal } from '../utils/dateUtils';
 import ReceiptItemsEditor from '../components/ReceiptItemsEditor';
 import { computeItemizedSplits } from '../utils/itemizedSplit';
 import { netOfRefund, beforeRefund, cleanTaxRefund } from '../utils/taxRefund';
+import { computeEqualSplits, computeWeightedSplits } from '../utils/splitUtils';
 
 const EditExpense = () => {
   const { groupId, expenseId } = useParams();
@@ -169,9 +170,9 @@ const EditExpense = () => {
     if (name === 'amount') {
       const amount = parseFloat(value) || 0;
       if (formData.splitType === 'equal') {
-        setTimeout(() => calculateEqualSplits(amount), 0);
+        calculateEqualSplits(amount);
       } else if (formData.splitType === 'weight') {
-        setTimeout(() => calculateWeightedSplits(amount), 0);
+        calculateWeightedSplits(amount);
       }
     }
   };
@@ -188,31 +189,33 @@ const EditExpense = () => {
   };
 
   const calculateEqualSplits = (totalAmount) => {
+    setSplits(prev => computeEqualSplits(prev, totalAmount));
+  };
+
+  const calculateWeightedSplits = (totalAmount, nextWeights = weights) => {
+    setSplits(prev => computeWeightedSplits(prev, nextWeights, totalAmount));
+  };
+
+  const handleMemberToggle = (userId) => {
+    const amount = parseFloat(formData.amount) || 0;
     setSplits(prev => {
-      const includedMembers = prev.filter(split => split.included);
-      const equalAmount = includedMembers.length > 0 ? totalAmount / includedMembers.length : 0;
-      
-      return prev.map(split => ({
-        ...split,
-        amount: split.included ? equalAmount : 0
-      }));
+      const toggled = prev.map(split =>
+        split.userId === userId ? { ...split, included: !split.included } : split
+      );
+      return formData.splitType === 'equal' ? computeEqualSplits(toggled, amount) : toggled;
     });
   };
 
-  const calculateWeightedSplits = (totalAmount) => {
-    const totalWeight = weights.reduce((sum, weight) => sum + weight.weight, 0);
-    
-    if (totalWeight === 0) return;
-    
-    setSplits(prevSplits => 
-      prevSplits.map(split => {
-        const weight = weights.find(w => w.userId === split.userId)?.weight || 0;
-        return {
-          ...split,
-          amount: (weight / totalWeight) * totalAmount
-        };
-      })
+  const handleWeightChange = (userId, newWeight) => {
+    const weight = Math.max(0, parseFloat(newWeight) || 0);
+    const updatedWeights = weights.map(w =>
+      w.userId === userId ? { ...w, weight } : w
     );
+    setWeights(updatedWeights);
+
+    if (formData.splitType === 'weight') {
+      calculateWeightedSplits(parseFloat(formData.amount) || 0, updatedWeights);
+    }
   };
 
   const handleSplitChange = (userId, amount) => {
@@ -324,7 +327,19 @@ const EditExpense = () => {
 
   const totalSplits = splits.reduce((sum, split) => sum + split.amount, 0);
   const totalAmount = parseFloat(formData.amount) || 0;
-  const isValid = Math.abs(totalAmount - totalSplits) < 0.01;
+  const isItemizedValid = () => {
+    try {
+      computeItemizedSplits({
+        ...itemized, total: netOfRefund(totalAmount, itemized.taxRefund, formData.currency), currency: formData.currency
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const isValid = formData.splitType === 'itemized' && itemized
+    ? isItemizedValid()
+    : Math.abs(totalAmount - totalSplits) < 0.01;
 
   return (
     <div className="edit-expense mobile-optimized">
@@ -366,7 +381,7 @@ const EditExpense = () => {
               onChange={handleChange}
               required
               min="0"
-              step="1"
+              step="any"
               placeholder="0.00"
             />
           </div>
@@ -549,7 +564,8 @@ const EditExpense = () => {
       {/* Popups */}
       {showCategoryPopup && (
         <CategoryPopup
-          selectedCategory={formData.category}
+          isOpen={showCategoryPopup}
+          selectedValue={formData.category}
           onSelect={(category) => {
             setFormData(prev => ({ ...prev, category }));
             setShowCategoryPopup(false);
@@ -610,7 +626,6 @@ const EditExpense = () => {
             setIsMultiplePayers(false);
           }}
           onMultiplePayers={() => {
-            setIsMultiplePayers(true);
             setShowMultiplePaidByPopup(true);
           }}
         />
@@ -619,18 +634,17 @@ const EditExpense = () => {
       {showMultiplePaidByPopup && (
         <MultiplePaidByPopup
           isOpen={showMultiplePaidByPopup}
-          onClose={() => {
-            setShowMultiplePaidByPopup(false);
-            setIsMultiplePayers(false);
-          }}
+          onClose={() => setShowMultiplePaidByPopup(false)}
           members={group?.members || []}
           currentUser={currentUser}
           totalAmount={parseFloat(formData.amount) || 0}
           currency={formData.currency}
+          initialPayers={multiplePayers}
           onSave={(updatedPayers) => {
             console.log('Multiple payers saved:', updatedPayers);
             setMultiplePayers(updatedPayers);
             setIsMultiplePayers(true);
+            setFormData(prev => ({ ...prev, paidBy: null }));
             setShowMultiplePaidByPopup(false);
           }}
         />
@@ -645,30 +659,8 @@ const EditExpense = () => {
           group={group}
           formData={formData}
           onSplitChange={handleSplitChange}
-          onMemberToggle={(userId) => {
-            setSplits(prev => prev.map(split => 
-              split.userId === userId 
-                ? { ...split, included: !split.included }
-                : split
-            ));
-            // Recalculate splits after toggling
-            setTimeout(() => {
-              if (formData.splitType === 'equal') {
-                calculateEqualSplits(parseFloat(formData.amount) || 0);
-              }
-            }, 0);
-          }}
-          onWeightChange={(userId, weight) => {
-            setWeights(prev => prev.map(w => 
-              w.userId === userId ? { ...w, weight } : w
-            ));
-            // Recalculate splits after weight change
-            setTimeout(() => {
-              if (formData.splitType === 'weight') {
-                calculateWeightedSplits(parseFloat(formData.amount) || 0);
-              }
-            }, 0);
-          }}
+          onMemberToggle={handleMemberToggle}
+          onWeightChange={handleWeightChange}
           onSplitTypeChange={(splitType) => {
             handleSplitTypeChange(splitType);
           }}

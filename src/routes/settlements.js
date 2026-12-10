@@ -244,15 +244,32 @@ router.put('/:id', authMiddleware, async (req, res) => {
       return res.status(403).json({ error: 'You can only edit settlements you recorded' });
     }
 
-    const { amount, method, notes } = req.body;
-    
+    const { fromUserId, toUserId, amount, currency, method, notes } = req.body;
+
+    if (fromUserId !== undefined || toUserId !== undefined) {
+      const group = await Group.findById(settlement.group);
+      if (!group) {
+        return res.status(404).json({ error: 'Group not found' });
+      }
+      const nextFrom = fromUserId || settlement.from;
+      const nextTo = toUserId || settlement.to;
+      const isFromInGroup = group.members.some(m => m.user === nextFrom);
+      const isToInGroup = group.members.some(m => m.user === nextTo);
+      if (!isFromInGroup || !isToInGroup) {
+        return res.status(400).json({ error: 'Both users must be members of the group' });
+      }
+      settlement.from = nextFrom;
+      settlement.to = nextTo;
+    }
+
     if (amount !== undefined) {
       if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
         return res.status(400).json({ error: 'Amount must be a positive number' });
       }
       settlement.amount = parseFloat(amount);
     }
-    
+
+    if (currency !== undefined) settlement.currency = currency;
     if (method !== undefined) settlement.method = method;
     if (notes !== undefined) settlement.notes = notes;
     

@@ -101,7 +101,11 @@ const GroupDetails = () => {
       const nextPage = pagination.currentPage + 1;
       const response = await api.get(`/api/expenses?groupId=${groupId}&limit=20&sort=date&order=desc&page=${nextPage}`);
       
-      const newExpenses = response.data.expenses || response.data;
+      const newExpenses = (response.data.expenses || response.data).map(e => ({
+        ...e,
+        type: 'expense',
+        date: e.date || e.createdAt
+      }));
       setExpenses(prev => [...prev, ...newExpenses]);
       setPagination(response.data.pagination || null);
     } catch (err) {
@@ -110,10 +114,6 @@ const GroupDetails = () => {
       setLoadingMore(false);
     }
   };
-
-  useEffect(() => {
-    fetchGroupData();
-  }, [groupId, useOptimized]);
 
   // Calculate user's debt/credit for a specific expense
   const calculateUserExpenseBalance = (expense) => {
@@ -439,7 +439,12 @@ const GroupDetails = () => {
       byCurrency[currency].totalGroupSpending += amount;
 
       // Check if current user paid for this expense
-      if (expense.paidBy === currentUserId) {
+      if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
+        const userPayer = expense.paidBy.find(p => p.userId === currentUserId);
+        if (userPayer) {
+          byCurrency[currency].totalUserPaid += parseFloat(userPayer.amount) || 0;
+        }
+      } else if (expense.paidBy === currentUserId) {
         byCurrency[currency].totalUserPaid += amount;
       }
 
@@ -818,7 +823,7 @@ const GroupDetails = () => {
         )}
 
         {/* Global Balance Comparison */}
-        {showGlobalComparison && globalBalances.length > 0 && (
+        {showGlobalComparison && (
           <div className="global-comparison card">
             <div className="card-header">
               <div>
