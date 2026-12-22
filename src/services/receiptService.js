@@ -81,7 +81,7 @@ Rules:
 - Read amounts carefully: in a tilted photo, match each amount to the item on the same printed line.
 - If the image is not a receipt, return empty items and adjustments and total 0.`;
 
-const buildPrompt = (itemLanguage) => {
+const buildPrompt = (itemLanguage, imageCount = 1) => {
   const language = ITEM_LANGUAGES[itemLanguage];
   const names = language
     ? `Write each item "name" and adjustment "label" in ${language}: a short, natural name people would recognise
@@ -89,7 +89,20 @@ const buildPrompt = (itemLanguage) => {
   "originalName" / "originalLabel". If the printed text is already in ${language}, use it unchanged for both.`
     : `Keep each item name and adjustment label exactly as printed (do not translate); set originalName and
   originalLabel to null.`;
-  return PROMPT_TEMPLATE.replace('{{NAMES}}', names);
+  const base = PROMPT_TEMPLATE.replace('{{NAMES}}', names);
+  if (imageCount <= 1) return base;
+  return `${base}
+
+Multiple photos (${imageCount} images, in order, belonging to one expense):
+- If the photos are parts of one long receipt — or a payment invoice paired with its separate itemized detail slip
+  (e.g. 電子發票證明聯 + 交易明細 / 銷貨明細) — merge them into one complete bill. Do NOT duplicate overlapping
+  lines that appear at the edge of two consecutive photos, and use the receipt's single final total (not a sum of subtotals).
+- If the photos are multiple separate receipts, include every line item and adjustment from all of them, sum any
+  tax-free refunds, and set "total" to the combined sum of their final amounts paid. Do NOT convert currencies;
+  if receipts use different currencies, keep each printed amount as shown and set "currency" to the primary receipt's currency.
+- If some photos show a tax-free deduction and others do not, only set "taxRate" on items from the tax-free receipt(s).
+- For "merchant", return the single store name if all photos are from one store, or join distinct names concisely
+  (e.g. "Store A + Store B") if there are multiple stores. For "date", return the primary or earliest purchase date shown.`;
 };
 
 class ReceiptRecognitionError extends Error {
@@ -102,12 +115,14 @@ class ReceiptRecognitionError extends Error {
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
 /**
- * @param {string} imageBase64  image bytes, base64 (no data: prefix)
- * @param {string} mimeType     e.g. image/jpeg
+ * @param {Array<{base64: string, mimeType?: string}>} images  one or more receipt photos, in order
  * @param {{itemLanguage?: keyof ITEM_LANGUAGES}} [options]
  * @returns {Promise<{merchant, date, currency, items, adjustments, taxRefund, total, itemsTotal, difference, model}>}
  */
-async function recognizeReceipt(imageBase64, mimeType = 'image/jpeg', { itemLanguage = 'original' } = {}) {
+async function recognizeReceipts(images, { itemLanguage = 'original' } = {}) {
+  if (!Array.isArray(images) || images.length === 0) {
+    throw new ReceiptRecognitionError('NO_ITEMS', 'At least one image is required');
+  }
   const projectId = process.env.GCP_PROJECT_ID || (await auth.getProjectId());
   const host = LOCATION === 'global' ? 'aiplatform.googleapis.com' : `${LOCATION}-aiplatform.googleapis.com`;
   const url = `https://${host}/v1/projects/${projectId}/locations/${LOCATION}/publishers/google/models/${MODEL}:generateContent`;
@@ -115,34 +130,49 @@ async function recognizeReceipt(imageBase64, mimeType = 'image/jpeg', { itemLang
   const client = await auth.getClient();
   const { token } = await client.getAccessToken();
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{
-        role: 'user',
-        parts: [
-          { inlineData: { mimeType, data: imageBase64 } },
-          { text: buildPrompt(itemLanguage) },
-        ],
-      }],
-      generationConfig: {
-        temperature: 0,
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA,
-      },
-    }),
-  });
+  const imageParts = images.map(({ base64, mimeType = 'image/jpeg' }) => ({
+    inlineData: { mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : (mimeType || 'image/jpeg'), data: base64 },
+  }));
+
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(120000),
+      body: JSON.stringify({
+        contents: [{
+          role: 'user',
+          parts: [
+            ...imageParts,
+            { text: buildPrompt(itemLanguage, images.length) },
+          ],
+        }],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA,
+        },
+      }),
+    });
+  } catch (err) {
+    console.error('Gemini receipt recognition request failed:', err.name, err.message);
+    throw new ReceiptRecognitionError('MODEL_ERROR', 'Could not recognize the receipt right now. Please try again.');
+  }
 
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new ReceiptRecognitionError('MODEL_ERROR', body.error?.message || `Gemini request failed (${response.status})`);
+    console.error('Gemini receipt recognition error:', response.status, body.error?.message || 'unknown error');
+    throw new ReceiptRecognitionError('MODEL_ERROR', 'Could not recognize the receipt right now. Please try again.');
   }
   const text = body.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
+    throw new ReceiptRecognitionError('BAD_RESPONSE', 'Could not read the recognition result');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new ReceiptRecognitionError('BAD_RESPONSE', 'Could not read the recognition result');
   }
 
@@ -152,7 +182,7 @@ async function recognizeReceipt(imageBase64, mimeType = 'image/jpeg', { itemLang
     return text && text !== translated ? text : undefined;
   };
   const items = (parsed.items || [])
-    .filter(item => item && item.name)
+    .filter(item => item && item.name && Number.isFinite(Number(item.amount)))
     .map(item => {
       const name = String(item.name).trim();
       return {
@@ -175,14 +205,18 @@ async function recognizeReceipt(imageBase64, mimeType = 'image/jpeg', { itemLang
         amount: round2(adj.amount),
       };
     });
-  const total = round2(parsed.total);
+  const total = Number.isFinite(Number(parsed.total)) ? round2(parsed.total) : 0;
   const itemsTotal = round2(items.reduce((sum, item) => sum + item.amount, 0));
   const adjustmentsTotal = round2(adjustments.reduce((sum, adj) => sum + adj.amount, 0));
   // Tax taken off at the till (tax-free sale); the total is already net of it
-  const taxRefund = Number(parsed.taxRefund) > 0 ? round2(parsed.taxRefund) : 0;
+  const rawTaxRefund = Number(parsed.taxRefund);
+  const taxRefund = Number.isFinite(rawTaxRefund) && rawTaxRefund > 0 ? round2(rawTaxRefund) : 0;
 
   if (items.length === 0) {
-    throw new ReceiptRecognitionError('NO_ITEMS', 'No items found on this image');
+    throw new ReceiptRecognitionError(
+      'NO_ITEMS',
+      images.length > 1 ? 'No items found on these images' : 'No items found on this image'
+    );
   }
 
   return {
@@ -201,4 +235,14 @@ async function recognizeReceipt(imageBase64, mimeType = 'image/jpeg', { itemLang
   };
 }
 
-module.exports = { recognizeReceipt, ReceiptRecognitionError, ITEM_LANGUAGES };
+/**
+ * @param {string} imageBase64  image bytes, base64 (no data: prefix)
+ * @param {string} mimeType     e.g. image/jpeg
+ * @param {{itemLanguage?: keyof ITEM_LANGUAGES}} [options]
+ * @returns {Promise<{merchant, date, currency, items, adjustments, taxRefund, total, itemsTotal, difference, model}>}
+ */
+async function recognizeReceipt(imageBase64, mimeType = 'image/jpeg', options = {}) {
+  return recognizeReceipts([{ base64: imageBase64, mimeType }], options);
+}
+
+module.exports = { recognizeReceipt, recognizeReceipts, ReceiptRecognitionError, ITEM_LANGUAGES };

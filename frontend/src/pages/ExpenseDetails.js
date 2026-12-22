@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import UserPhoto from '../components/UserPhoto';
+import ReceiptLightbox from '../components/ReceiptLightbox';
 import { parseCategoryString, getCategoryIcon, getCategoryColor } from '../data/expenseCategories';
 import { computeItemizedSplits } from '../utils/itemizedSplit';
+import { getExpenseReceipts, receiptPhotoEndpoint } from '../utils/imageUtils';
 import '../styles/receipt.css';
 
 // Each item's share of the tax refund, for display ([] when there's no refund)
@@ -30,9 +32,15 @@ const ExpenseDetails = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
-  const [receiptPhotoUrl, setReceiptPhotoUrl] = useState(null);
-  const [receiptPhotoError, setReceiptPhotoError] = useState('');
+  const [receiptPhotos, setReceiptPhotos] = useState({});
+  const [photosExpanded, setPhotosExpanded] = useState(false);
+  const [lightbox, setLightbox] = useState(null);
+  const closeLightbox = useCallback(() => setLightbox(null), []);
+  const objectUrlsRef = useRef(new Set());
+  const loadingIndicesRef = useRef(new Set());
+  const activeExpenseIdRef = useRef(expenseId);
   const refunds = useMemo(() => itemRefunds(expense), [expense]);
+  const receipts = useMemo(() => getExpenseReceipts(expense), [expense]);
 
   useEffect(() => {
     const fetchExpenseDetails = async () => {
@@ -60,20 +68,70 @@ const ExpenseDetails = () => {
     fetchExpenseDetails();
   }, [groupId, expenseId]);
 
-  // Release the photo's object URL when it changes or the page closes
-  useEffect(() => () => {
-    if (receiptPhotoUrl) URL.revokeObjectURL(receiptPhotoUrl);
-  }, [receiptPhotoUrl]);
+  // Release all photo object URLs when switching expenses or leaving the page
+  useEffect(() => {
+    activeExpenseIdRef.current = expenseId;
+    loadingIndicesRef.current.clear();
+    const urls = objectUrlsRef.current;
+    urls.forEach(url => URL.revokeObjectURL(url));
+    urls.clear();
+    setReceiptPhotos({});
+    setPhotosExpanded(false);
+    setLightbox(null);
+    return () => {
+      activeExpenseIdRef.current = null;
+      urls.forEach(url => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, [expenseId]);
 
-  // The receipt endpoint needs the auth header, so fetch it as a blob
-  const showReceiptPhoto = async () => {
+  // Receipt endpoints need the auth header, so fetch each photo as a blob
+  const loadReceiptPhoto = async (index, totalCount) => {
+    const targetExpenseId = expenseId;
+    const requestKey = `${targetExpenseId}:${index}`;
+    if (loadingIndicesRef.current.has(requestKey)) return;
+    loadingIndicesRef.current.add(requestKey);
+    setReceiptPhotos(prev => ({
+      ...prev,
+      [index]: { ...(prev[index] || {}), loading: true, error: '' },
+    }));
     try {
-      setReceiptPhotoError('');
-      const res = await api.get(`/api/expenses/${expenseId}/receipt`, { responseType: 'blob' });
-      setReceiptPhotoUrl(URL.createObjectURL(res.data));
-    } catch (err) {
-      setReceiptPhotoError('Could not load the receipt photo');
+      const res = await api.get(receiptPhotoEndpoint(targetExpenseId, index, totalCount), {
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(res.data);
+      if (activeExpenseIdRef.current !== targetExpenseId) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      objectUrlsRef.current.add(url);
+      setReceiptPhotos(prev => ({
+        ...prev,
+        [index]: { url, loading: false, error: '' },
+      }));
+    } catch {
+      if (activeExpenseIdRef.current !== targetExpenseId) return;
+      setReceiptPhotos(prev => ({
+        ...prev,
+        [index]: { ...(prev[index] || {}), loading: false, error: 'Could not load the receipt photo' },
+      }));
+    } finally {
+      loadingIndicesRef.current.delete(requestKey);
     }
+  };
+
+  const toggleReceiptPhotos = () => {
+    if (photosExpanded) {
+      setPhotosExpanded(false);
+      return;
+    }
+    setPhotosExpanded(true);
+    receipts.forEach((_, index) => {
+      const state = receiptPhotos[index];
+      if (!state?.url && !state?.loading) {
+        loadReceiptPhoto(index, receipts.length);
+      }
+    });
   };
 
   const memberName = (userId) => {
@@ -297,9 +355,9 @@ const ExpenseDetails = () => {
           </div>
         </div>
 
-        {(expense.items?.length > 0 || expense.receipt) && (
+        {(expense.items?.length > 0 || receipts.length > 0) && (
           <div className="expense-notes card">
-            <h3>Receipt Items</h3>
+            <h3>{expense.items?.length > 0 ? 'Receipt Items' : (receipts.length === 1 ? 'Receipt' : 'Receipts')}</h3>
             {expense.items?.length > 0 && (
               <div className="receipt-details-items">
                 {expense.items.map((item, index) => {
@@ -340,16 +398,66 @@ const ExpenseDetails = () => {
                 )}
               </div>
             )}
-            {expense.receipt && (
-              receiptPhotoUrl ? (
-                <img className="receipt-photo" src={receiptPhotoUrl} alt="Receipt" />
-              ) : (
-                <button type="button" className="receipt-switch" onClick={showReceiptPhoto}>
-                  Show receipt photo
+            {receipts.length > 0 && (
+              <div className="receipt-photos-section">
+                <button
+                  type="button"
+                  className="receipt-switch"
+                  aria-expanded={photosExpanded}
+                  onClick={toggleReceiptPhotos}
+                >
+                  {photosExpanded
+                    ? (receipts.length === 1 ? 'Hide receipt photo' : `Hide ${receipts.length} receipt photos`)
+                    : (receipts.length === 1 ? 'Show receipt photo' : `Show ${receipts.length} receipt photos`)}
                 </button>
-              )
+                {photosExpanded && (
+                  <div className={`receipt-photo-gallery ${receipts.length > 1 ? 'multiple' : ''}`}>
+                    {receipts.map((entry, index) => {
+                      const state = receiptPhotos[index] || {};
+                      const label = receipts.length > 1
+                        ? `Receipt ${index + 1} of ${receipts.length}`
+                        : 'Receipt';
+                      return (
+                        <figure key={entry.key || index} className="receipt-photo-card">
+                          {state.url ? (
+                            <button
+                              type="button"
+                              className="receipt-photo-trigger"
+                              onClick={() => setLightbox({ src: state.url, caption: label })}
+                              aria-label={`Enlarge ${label}`}
+                            >
+                              <img className="receipt-photo" src={state.url} alt={label} decoding="async" />
+                            </button>
+                          ) : state.error ? (
+                            <div className="receipt-photo-error">
+                              <p className="receipt-item-warning">{state.error}</p>
+                              <button
+                                type="button"
+                                className="receipt-switch"
+                                onClick={() => loadReceiptPhoto(index, receipts.length)}
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="receipt-photo-loading">Loading photo…</div>
+                          )}
+                          {receipts.length > 1 && (
+                            <figcaption className="receipt-photo-caption">{label}</figcaption>
+                          )}
+                        </figure>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
-            {receiptPhotoError && <p className="receipt-item-warning">{receiptPhotoError}</p>}
+            <ReceiptLightbox
+              src={lightbox?.src}
+              alt={lightbox?.caption}
+              caption={lightbox?.caption}
+              onClose={closeLightbox}
+            />
           </div>
         )}
 

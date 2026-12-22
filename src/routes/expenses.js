@@ -5,6 +5,14 @@ const User = require('../models/User');
 const { authMiddleware } = require('../utils/auth');
 const gcsService = require('../utils/gcs');
 const { computeItemizedSplits, ItemizedSplitError } = require('../utils/itemizedSplit');
+const {
+  IMAGE_EXTENSIONS,
+  normalizeImageMimeType,
+  isValidReceiptKey,
+  cleanReceipt,
+  cleanReceipts,
+  getExpenseReceipts,
+} = require('../utils/receiptUtils');
 
 const router = express.Router();
 
@@ -45,17 +53,46 @@ const buildItemizedSplit = (group, { items, adjustments, taxRefund, amount, curr
   return { items: cleanItems, adjustments: cleanAdjustments, taxRefund: cleanTaxRefund, splits };
 };
 
-// A receipt reference is only accepted if it points at this group's uploads
-const cleanReceipt = (receipt, groupId) => {
-  if (!receipt || typeof receipt.key !== 'string' || !receipt.key.startsWith(`receipts/${groupId}/`)) {
-    return null;
+const sendReceiptByIndex = async (req, res, index) => {
+  try {
+    const expense = await Expense.findByUserIdAndExpenseId(req.user.id, req.params.id);
+    if (!expense) {
+      return res.status(404).json({ error: 'Receipt not found' });
+    }
+    const receipts = getExpenseReceipts(expense);
+    const entry = receipts[index];
+    if (!entry?.key || !expense.group || !isValidReceiptKey(entry.key, expense.group)) {
+      return res.status(404).json({ error: 'Receipt not found' });
+    }
+    const { stream, contentType } = await gcsService.openReceipt(entry.key);
+    const safeType = normalizeImageMimeType(contentType) || 'image/jpeg';
+    const ext = IMAGE_EXTENSIONS[safeType] || 'jpg';
+    // Index-based URLs are mutable when receipts are removed/edited, so disable caching.
+    res.set({
+      'Content-Type': safeType,
+      'Content-Disposition': `attachment; filename="receipt-${index + 1}.${ext}"`,
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+      'Vary': 'Authorization',
+    });
+    res.on('close', () => {
+      if (!res.writableEnded && typeof stream.destroy === 'function') {
+        stream.destroy();
+      }
+    });
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(404).end();
+      } else {
+        res.end();
+      }
+    });
+    stream.pipe(res);
+  } catch (error) {
+    console.error('Error fetching receipt:', error);
+    res.status(404).json({ error: 'Receipt not found' });
   }
-  return {
-    key: receipt.key,
-    merchant: receipt.merchant ? String(receipt.merchant).slice(0, 100) : null,
-    model: receipt.model ? String(receipt.model).slice(0, 50) : null,
-    scannedAt: receipt.scannedAt || new Date().toISOString()
-  };
 };
 
 // Helper function to populate user names in expenses
@@ -296,7 +333,8 @@ router.post('/', authMiddleware, async (req, res) => {
       items,
       adjustments,
       taxRefund,
-      receipt
+      receipt,
+      receipts
     } = req.body;
 
     // Accept both 'group' and 'groupId' for backward compatibility
@@ -353,6 +391,19 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Split amounts must equal total amount' });
     }
 
+    let savedReceipts = [];
+    if (expenseGroupId) {
+      if (receipts !== undefined) {
+        if (!Array.isArray(receipts)) {
+          return res.status(400).json({ error: 'receipts must be an array' });
+        }
+        savedReceipts = cleanReceipts(receipts, expenseGroupId);
+      } else if (receipt !== undefined) {
+        const single = cleanReceipt(receipt, expenseGroupId);
+        savedReceipts = single ? [single] : [];
+      }
+    }
+
     const expense = await Expense.create({
       description,
       amount,
@@ -367,7 +418,8 @@ router.post('/', authMiddleware, async (req, res) => {
       items: itemized ? itemized.items : [],
       adjustments: itemized ? itemized.adjustments : [],
       taxRefund: itemized ? itemized.taxRefund : null,
-      receipt: expenseGroupId ? cleanReceipt(receipt, expenseGroupId) : null,
+      receipt: savedReceipts[0] || null,
+      receipts: savedReceipts,
       date: date || new Date().toISOString(),
       notes
     });
@@ -434,7 +486,8 @@ router.put('/:id', authMiddleware, async (req, res) => {
       items,
       adjustments,
       taxRefund,
-      receipt
+      receipt,
+      receipts
     } = req.body;
 
     console.log('PUT request body notes field:', notes);
@@ -501,6 +554,19 @@ router.put('/:id', authMiddleware, async (req, res) => {
       }
     }
 
+    let nextReceipts = getExpenseReceipts(existingExpense);
+    if (existingExpense.group) {
+      if (receipts !== undefined) {
+        if (!Array.isArray(receipts)) {
+          return res.status(400).json({ error: 'receipts must be an array' });
+        }
+        nextReceipts = cleanReceipts(receipts, existingExpense.group);
+      } else if (receipt !== undefined) {
+        const single = cleanReceipt(receipt, existingExpense.group);
+        nextReceipts = single ? [single] : [];
+      }
+    }
+
     // Update the expense
     const updatedExpense = await Expense.update(req.params.id, {
       description: description || existingExpense.description,
@@ -512,13 +578,12 @@ router.put('/:id', authMiddleware, async (req, res) => {
       isMultiplePayers: isMultiplePayers !== undefined ? isMultiplePayers : existingExpense.isMultiplePayers,
       splitType: nextSplitType || null,
       splits: itemized ? itemized.splits : (splits || existingExpense.splits),
-      // Switching away from itemized drops the item assignments (the receipt photo stays)
+      // Switching away from itemized drops the item assignments (the receipt photos stay)
       items: itemized ? itemized.items : [],
       adjustments: itemized ? itemized.adjustments : [],
       taxRefund: itemized ? itemized.taxRefund : null,
-      receipt: receipt !== undefined && existingExpense.group
-        ? cleanReceipt(receipt, existingExpense.group)
-        : (existingExpense.receipt || null),
+      receipt: nextReceipts[0] || null,
+      receipts: nextReceipts,
       date: date || existingExpense.date,
       notes: notes !== undefined ? notes : existingExpense.notes,
       updatedAt: new Date().toISOString()
@@ -540,21 +605,14 @@ router.put('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-// Receipt photo for an expense, streamed to group members only
-router.get('/:id/receipt', authMiddleware, async (req, res) => {
-  try {
-    const expense = await Expense.findByUserIdAndExpenseId(req.user.id, req.params.id);
-    if (!expense || !expense.receipt?.key) {
-      return res.status(404).json({ error: 'Receipt not found' });
-    }
-    const { stream, contentType } = await gcsService.openReceipt(expense.receipt.key);
-    res.set({ 'Content-Type': contentType, 'Cache-Control': 'private, max-age=3600' });
-    stream.on('error', () => res.status(404).end());
-    stream.pipe(res);
-  } catch (error) {
-    console.error('Error fetching receipt:', error);
-    res.status(404).json({ error: 'Receipt not found' });
+// Receipt photo(s) for an expense, streamed to group members only
+router.get('/:id/receipt', authMiddleware, async (req, res) => sendReceiptByIndex(req, res, 0));
+
+router.get('/:id/receipts/:index', authMiddleware, async (req, res) => {
+  if (!/^\d+$/.test(req.params.index)) {
+    return res.status(400).json({ error: 'Invalid receipt index' });
   }
+  return sendReceiptByIndex(req, res, Number(req.params.index));
 });
 
 // Delete expense

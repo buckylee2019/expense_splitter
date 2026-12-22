@@ -20,6 +20,10 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
+// Mount receipt routes before the global 10MB parser so POST /api/receipts/scan can
+// authenticate and rate-limit before applying its own 25MB JSON limit.
+app.use('/api/receipts', receiptRoutes);
+
 // Increase body parser limits for photo uploads (10MB limit)
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -32,7 +36,6 @@ app.use('/api/expenses', expenseRoutes);
 app.use('/api/settlements', settlementRoutes);
 app.use('/api/balances', balanceRoutes);
 app.use('/api/reports', reportRoutes);
-app.use('/api/receipts', receiptRoutes);
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -41,6 +44,17 @@ app.get('/health', (req, res) => {
 
 // Error handling middleware
 app.use((err, req, res, next) => {
+  if (err.type === 'entity.too.large' || err.status === 413) {
+    const isReceiptRoute = typeof req.originalUrl === 'string' && req.originalUrl.startsWith('/api/receipts');
+    return res.status(413).json({
+      error: isReceiptRoute
+        ? 'Uploaded receipt images are too large. Try fewer or smaller photos.'
+        : 'Request payload is too large.'
+    });
+  }
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid request payload' });
+  }
   console.error(err.stack);
   res.status(500).json({ 
     error: 'Something went wrong!',
