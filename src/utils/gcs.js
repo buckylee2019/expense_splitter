@@ -1,5 +1,11 @@
 const { Storage } = require('@google-cloud/storage');
 const crypto = require('crypto');
+const {
+  ALLOWED_IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  normalizeImageMimeType,
+  detectImageMimeFromBuffer,
+} = require('./receiptUtils');
 
 class GCSService {
   constructor() {
@@ -12,10 +18,11 @@ class GCSService {
   }
 
   async uploadReceipt(buffer, groupId, contentType = 'image/jpeg') {
-    const randomString = crypto.randomBytes(8).toString('hex');
-    const key = `receipts/${groupId}/${Date.now()}-${randomString}.${this.getFileExtension(contentType)}`;
+    const safeType = normalizeImageMimeType(contentType) || 'image/jpeg';
+    const randomString = crypto.randomBytes(16).toString('hex');
+    const key = `receipts/${groupId}/${Date.now()}-${randomString}.${this.getFileExtension(safeType)}`;
     await this.storage.bucket(this.receiptsBucketName).file(key).save(buffer, {
-      contentType,
+      contentType: safeType,
       metadata: { metadata: { groupId, uploadedAt: new Date().toISOString() } }
     });
     return key;
@@ -25,7 +32,60 @@ class GCSService {
   async openReceipt(key) {
     const file = this.storage.bucket(this.receiptsBucketName).file(key);
     const [metadata] = await file.getMetadata();
-    return { stream: file.createReadStream(), contentType: metadata.contentType || 'image/jpeg' };
+    return {
+      stream: file.createReadStream(),
+      contentType: normalizeImageMimeType(metadata.contentType) || 'image/jpeg'
+    };
+  }
+
+  // Reads a stored receipt into memory with a strict byte ceiling (used when re-reading multiple pages)
+  async readReceiptBuffer(key, maxBytes = MAX_IMAGE_BYTES) {
+    if (maxBytes <= 0) {
+      const err = new Error('Stored receipt image exceeds size limit');
+      err.code = 'RECEIPT_TOO_LARGE';
+      throw err;
+    }
+    const file = this.storage.bucket(this.receiptsBucketName).file(key);
+    const [metadata] = await file.getMetadata();
+    const declaredSize = Number(metadata.size);
+    if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
+      const err = new Error('Stored receipt image exceeds size limit');
+      err.code = 'RECEIPT_TOO_LARGE';
+      throw err;
+    }
+    const buffer = await new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      const stream = file.createReadStream();
+      stream.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > maxBytes) {
+          stream.destroy();
+          const err = new Error('Stored receipt image exceeds size limit');
+          err.code = 'RECEIPT_TOO_LARGE';
+          reject(err);
+          return;
+        }
+        chunks.push(chunk);
+      });
+      stream.on('error', reject);
+      stream.on('end', () => resolve(Buffer.concat(chunks, total)));
+    });
+    const detected = detectImageMimeFromBuffer(buffer);
+    if (!detected) {
+      const err = new Error('Stored receipt image is invalid');
+      err.code = 'INVALID_RECEIPT_IMAGE';
+      throw err;
+    }
+    return { buffer, contentType: detected };
+  }
+
+  async deleteReceipt(key) {
+    try {
+      await this.storage.bucket(this.receiptsBucketName).file(key).delete({ ignoreNotFound: true });
+    } catch (error) {
+      console.error('Error deleting receipt from GCS:', error);
+    }
   }
 
   async uploadGroupPhoto(base64Data, groupId, contentType = 'image/jpeg') {
@@ -163,26 +223,36 @@ class GCSService {
   }
 
   detectContentType(base64Data) {
-    if (base64Data.startsWith('data:image/')) {
-      const match = base64Data.match(/data:image\/([a-z]+);base64,/);
+    if (typeof base64Data === 'string' && base64Data.toLowerCase().startsWith('data:image/')) {
+      const match = base64Data.match(/^data:image\/([a-z]+);base64,/i);
       if (match) {
-        return `image/${match[1]}`;
+        return `image/${match[1].toLowerCase()}`;
       }
     }
 
     return 'image/jpeg';
   }
 
-  validateImage(base64Data) {
+  validateImage(base64Data, { checkMagicBytes = false } = {}) {
     try {
-      const base64Content = base64Data.replace(/^data:image\/[a-z]+;base64,/, '');
-
-      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(base64Content)) {
+      if (typeof base64Data !== 'string' || base64Data.length === 0) {
         return { isValid: false, error: 'Invalid base64 format' };
       }
 
-      const sizeInBytes = (base64Content.length * 3) / 4;
-      const maxSizeInBytes = 10 * 1024 * 1024; // 10MB
+      const dataUrlMatch = base64Data.match(/^data:image\/([a-z]+);base64,/i);
+      const base64Content = dataUrlMatch ? base64Data.slice(dataUrlMatch[0].length) : base64Data;
+
+      if (!base64Content || base64Content.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64Content)) {
+        return { isValid: false, error: 'Invalid base64 format' };
+      }
+
+      const padding = base64Content.endsWith('==') ? 2 : (base64Content.endsWith('=') ? 1 : 0);
+      const sizeInBytes = Math.floor((base64Content.length * 3) / 4) - padding;
+      const maxSizeInBytes = MAX_IMAGE_BYTES;
+
+      if (sizeInBytes <= 0) {
+        return { isValid: false, error: 'Image is empty' };
+      }
 
       if (sizeInBytes > maxSizeInBytes) {
         return {
@@ -191,17 +261,36 @@ class GCSService {
         };
       }
 
-      const contentType = this.detectContentType(base64Data);
-      const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
+      const contentType = dataUrlMatch ? `image/${dataUrlMatch[1].toLowerCase()}` : 'image/jpeg';
 
-      if (!allowedTypes.includes(contentType)) {
+      if (!ALLOWED_IMAGE_TYPES.includes(contentType)) {
         return {
           isValid: false,
           error: `Unsupported image format: ${contentType}. Allowed: JPEG, PNG, GIF, WebP`
         };
       }
 
-      return { isValid: true, contentType, sizeInBytes };
+      let resolvedType = normalizeImageMimeType(contentType);
+      if (checkMagicBytes) {
+        // Decode only the first 16 base64 chars (12 bytes) needed for magic-byte signatures
+        const headerBuffer = Buffer.from(base64Content.slice(0, 16), 'base64');
+        const detected = detectImageMimeFromBuffer(headerBuffer);
+        if (!detected) {
+          return {
+            isValid: false,
+            error: 'Unsupported or corrupted image content. Allowed: JPEG, PNG, GIF, WebP'
+          };
+        }
+        if (dataUrlMatch && detected !== resolvedType) {
+          return {
+            isValid: false,
+            error: 'Image content does not match its declared format'
+          };
+        }
+        resolvedType = detected;
+      }
+
+      return { isValid: true, contentType: resolvedType, sizeInBytes };
     } catch (error) {
       return { isValid: false, error: `Validation error: ${error.message}` };
     }

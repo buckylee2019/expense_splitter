@@ -9,6 +9,9 @@ import MultiplePaidByPopup from '../components/MultiplePaidByPopup';
 import { parseCategoryString } from '../data/expenseCategories';
 import { toDatetimeLocal } from '../utils/dateUtils';
 import ReceiptItemsEditor from '../components/ReceiptItemsEditor';
+import ReceiptScanner from '../components/ReceiptScanner';
+import { getExpenseReceipts } from '../utils/imageUtils';
+import { applyReceiptScanResult } from '../utils/receiptMerge';
 import { computeItemizedSplits } from '../utils/itemizedSplit';
 import { netOfRefund, beforeRefund, cleanTaxRefund } from '../utils/taxRefund';
 import { computeEqualSplits, computeWeightedSplits } from '../utils/splitUtils';
@@ -50,6 +53,12 @@ const EditExpense = () => {
 
   // Itemized (receipt) split: { items, adjustments, taxRefund } when splitType is 'itemized'
   const [itemized, setItemized] = useState(null);
+  const [initialReceipts, setInitialReceipts] = useState([]);
+  const [attachedReceipts, setAttachedReceipts] = useState([]);
+  const [receiptsDirty, setReceiptsDirty] = useState(false);
+  const [pendingReceiptCount, setPendingReceiptCount] = useState(0);
+  const [receiptWarning, setReceiptWarning] = useState('');
+  const [scanning, setScanning] = useState(false);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -106,6 +115,13 @@ const EditExpense = () => {
             taxRefund: expense.taxRefund || null
           });
         }
+        const existingReceipts = getExpenseReceipts(expense);
+        setInitialReceipts(existingReceipts);
+        setAttachedReceipts(existingReceipts);
+        setReceiptsDirty(false);
+        setPendingReceiptCount(0);
+        setReceiptWarning('');
+        setScanning(false);
         
         // Create splits for all group members
         const allMemberSplits = groupRes.data.members.map(member => {
@@ -226,8 +242,30 @@ const EditExpense = () => {
     ));
   };
 
+  const handleReceiptsChange = (nextReceipts) => {
+    setAttachedReceipts(nextReceipts);
+    setReceiptsDirty(true);
+    if (nextReceipts.length === 0) setReceiptWarning('');
+  };
+
+  const handleReceiptScanResult = (data, { mode }) => {
+    const { itemized: nextItemized, formPatch, warning } = applyReceiptScanResult({
+      data,
+      mode,
+      currentItemized: itemized,
+      currentForm: formData,
+      members: group?.members || [],
+      preserveDate: true,
+    });
+    setItemized(nextItemized);
+    setFormData(prev => ({ ...prev, ...formPatch }));
+    setReceiptWarning(warning);
+    setError('');
+  };
+
   const leaveItemized = () => {
     setItemized(null);
+    setReceiptWarning('');
     setFormData(prev => ({ ...prev, splitType: 'equal' }));
     calculateEqualSplits(parseFloat(formData.amount) || 0);
   };
@@ -251,6 +289,16 @@ const EditExpense = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    if (scanning) {
+      return;
+    }
+
+    if (pendingReceiptCount > 0) {
+      setError('Please read or remove your pending receipt photo(s) before saving.');
+      window.scrollTo?.({ top: 0, behavior: 'smooth' });
+      return;
+    }
     
     // Validate payer selection
     if (isMultiplePayers) {
@@ -283,7 +331,11 @@ const EditExpense = () => {
         amount: parseFloat(formData.amount),
         splits: activeSplits
       };
-      if (formData.splitType === 'itemized') {
+      if (receiptsDirty) {
+        expenseData.receipts = attachedReceipts;
+        expenseData.receipt = attachedReceipts[0] || null;
+      }
+      if (formData.splitType === 'itemized' && itemized) {
         // The API derives the splits from the items; send the preview anyway
         expenseData.items = itemized.items;
         expenseData.adjustments = itemized.adjustments;
@@ -357,6 +409,24 @@ const EditExpense = () => {
       {error && <div className="error-message">{error}</div>}
 
       <form onSubmit={handleSubmit} className="expense-form">
+        <ReceiptScanner
+          key={`${expenseId}-${initialReceipts.map(r => r.key).join('|')}`}
+          groupId={groupId}
+          expenseId={expenseId}
+          initialReceipts={initialReceipts}
+          hasItems={formData.splitType === 'itemized' && Boolean(itemized)}
+          scanning={scanning}
+          onScanningChange={setScanning}
+          onReceiptsChange={handleReceiptsChange}
+          onPendingCountChange={setPendingReceiptCount}
+          onScanResult={handleReceiptScanResult}
+        />
+        {receiptWarning && (
+          <div className="receipt-scan-notice receipt-form-warning" role="status">
+            {receiptWarning}
+          </div>
+        )}
+
         <div className="form-group">
           <label htmlFor="description">Name</label>
           <input
@@ -543,6 +613,12 @@ const EditExpense = () => {
           />
         </div>
 
+        {pendingReceiptCount > 0 && (
+          <div className="receipt-pending-submit-hint" role="status">
+            You have {pendingReceiptCount} unread receipt {pendingReceiptCount === 1 ? 'photo' : 'photos'} at the top. Read or remove {pendingReceiptCount === 1 ? 'it' : 'them'} before saving.
+          </div>
+        )}
+
         <div className="form-actions">
           <button 
             type="button" 
@@ -553,7 +629,7 @@ const EditExpense = () => {
           </button>
           <button 
             type="submit" 
-            disabled={submitting}
+            disabled={submitting || scanning}
             className="button primary"
           >
             {submitting ? 'Updating...' : 'Update Expense'}
@@ -606,8 +682,8 @@ const EditExpense = () => {
           ]}
           selectedValue={formData.currency}
           onSelect={(currency) => {
-            console.log('Currency selected:', currency);
             setFormData(prev => ({ ...prev, currency }));
+            setReceiptWarning('');
             setShowCurrencyPopup(false);
           }}
           onClose={() => setShowCurrencyPopup(false)}

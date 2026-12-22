@@ -1,5 +1,6 @@
 const { db } = require('../config/firestore');
 const { v4: uuidv4 } = require('uuid');
+const { getExpenseReceipts } = require('../utils/receiptUtils');
 
 const COLLECTION = 'expenses';
 const INDEXED_DESC_SORTS = ['date', 'createdAt'];
@@ -24,7 +25,9 @@ class Expense {
     // Tax refund received for an itemized expense: { received }. `amount` is net of it;
     // items carry `refundRate` to decide whose share it comes off.
     this.taxRefund = data.taxRefund || null;
-    this.receipt = data.receipt || null; // { key, merchant, model, scannedAt }
+    // Keep `receipt` aligned with `receipts[0]` for backward compatibility with older records/clients.
+    this.receipts = getExpenseReceipts(data); // [{ key, merchant, model, scannedAt }, ...]
+    this.receipt = this.receipts[0] || null;
     this.date = data.date || new Date().toISOString();
     this.notes = data.notes;
     this.project = data.project;

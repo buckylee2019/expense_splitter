@@ -6,7 +6,7 @@ jest.mock('google-auth-library', () => ({
   })),
 }));
 
-const { recognizeReceipt } = require('../src/services/receiptService');
+const { recognizeReceipt, recognizeReceipts } = require('../src/services/receiptService');
 
 const geminiReturns = (parsed) => {
   global.fetch = jest.fn().mockResolvedValue({
@@ -53,5 +53,55 @@ describe('recognizeReceipt', () => {
     const request = JSON.parse(global.fetch.mock.calls[0][1].body);
     expect(request.contents[0].parts[1].text).toMatch(/taxRate/);
     expect(request.generationConfig.responseSchema.properties.taxRefund).toBeDefined();
+  });
+
+  test('sends multiple receipt images in order with deduplication and combine instructions', async () => {
+    geminiReturns({
+      merchant: 'Store A', date: '2026-12-22', currency: 'TWD', total: 500, adjustments: [],
+      items: [
+        { name: 'Item 1', quantity: 1, amount: 200 },
+        { name: 'Item 2', quantity: 1, amount: 300 },
+      ],
+    });
+    const result = await recognizeReceipts([
+      { base64: 'aW1nMQ==', mimeType: 'image/jpeg' },
+      { base64: 'aW1nMg==', mimeType: 'image/png' },
+      { base64: 'aW1nMw==', mimeType: 'image/jpg' },
+    ], { itemLanguage: 'zh-TW' });
+    expect(result.items).toHaveLength(2);
+    const request = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(request.contents[0].parts).toHaveLength(4);
+    expect(request.contents[0].parts[0].inlineData).toEqual({ mimeType: 'image/jpeg', data: 'aW1nMQ==' });
+    expect(request.contents[0].parts[1].inlineData).toEqual({ mimeType: 'image/png', data: 'aW1nMg==' });
+    expect(request.contents[0].parts[2].inlineData).toEqual({ mimeType: 'image/jpeg', data: 'aW1nMw==' });
+    expect(request.contents[0].parts[3].text).toMatch(/3 images/);
+    expect(request.contents[0].parts[3].text).toMatch(/Do NOT duplicate overlapping/);
+    expect(request.contents[0].parts[3].text).toMatch(/電子發票證明聯/);
+  });
+
+  test('returns a generic MODEL_ERROR message without leaking upstream error internals', async () => {
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: async () => ({ error: { message: 'internal-backend-host-123 overloaded' } }),
+    });
+    await expect(recognizeReceipt('aW1n', 'image/jpeg')).rejects.toMatchObject({
+      code: 'MODEL_ERROR',
+      message: 'Could not recognize the receipt right now. Please try again.',
+    });
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
+
+  test('returns NO_ITEMS when multiple images contain no receipt items', async () => {
+    geminiReturns({ currency: 'TWD', total: 0, adjustments: [], items: [] });
+    await expect(recognizeReceipts([
+      { base64: 'aW1nMQ==', mimeType: 'image/jpeg' },
+      { base64: 'aW1nMg==', mimeType: 'image/jpeg' },
+    ])).rejects.toMatchObject({
+      code: 'NO_ITEMS',
+      message: 'No items found on these images',
+    });
   });
 });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import CategoryPopup from '../components/CategoryPopup';
@@ -9,7 +9,8 @@ import MultiplePaidByPopup from '../components/MultiplePaidByPopup';
 import { parseCategoryString } from '../data/expenseCategories';
 import { toDatetimeLocal } from '../utils/dateUtils';
 import ReceiptItemsEditor from '../components/ReceiptItemsEditor';
-import { compressImage } from '../utils/imageUtils';
+import ReceiptScanner from '../components/ReceiptScanner';
+import { applyReceiptScanResult } from '../utils/receiptMerge';
 import { computeItemizedSplits } from '../utils/itemizedSplit';
 import { netOfRefund, cleanTaxRefund } from '../utils/taxRefund';
 import { computeEqualSplits, computeWeightedSplits } from '../utils/splitUtils';
@@ -49,26 +50,12 @@ const AddExpense = () => {
   const [isMultiplePayers, setIsMultiplePayers] = useState(false);
   const [multiplePayers, setMultiplePayers] = useState([]);
 
-  // Receipt scan / itemized split: { items, adjustments, taxRefund, receipt } once scanned
+  // Receipt scan / itemized split: { items, adjustments, taxRefund } once scanned
   const [itemized, setItemized] = useState(null);
+  const [attachedReceipts, setAttachedReceipts] = useState([]);
+  const [pendingReceiptCount, setPendingReceiptCount] = useState(0);
+  const [receiptWarning, setReceiptWarning] = useState('');
   const [scanning, setScanning] = useState(false);
-  const receiptInputRef = useRef(null);
-  // Language for scanned item names; remembered in this browser only
-  const [itemLanguage, setItemLanguage] = useState(() => {
-    try {
-      return localStorage.getItem('receiptItemLanguage') || 'original';
-    } catch {
-      return 'original';
-    }
-  });
-  const changeItemLanguage = (value) => {
-    setItemLanguage(value);
-    try {
-      localStorage.setItem('receiptItemLanguage', value);
-    } catch {
-      // storage unavailable (e.g. private mode): keep the choice for this visit only
-    }
-  };
 
   useEffect(() => {
     const fetchData = async () => {
@@ -107,6 +94,11 @@ const AddExpense = () => {
         
         setSplits(initialSplits);
         setWeights(initialWeights);
+        setItemized(null);
+        setAttachedReceipts([]);
+        setPendingReceiptCount(0);
+        setReceiptWarning('');
+        setScanning(false);
         setLoading(false);
       } catch (err) {
         setError('Failed to load group data');
@@ -236,42 +228,29 @@ const AddExpense = () => {
     setFormData(prev => ({ ...prev, paidBy: null }));
   };
 
-  const handleReceiptFile = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = ''; // allow re-selecting the same photo
-    if (!file) return;
-    setScanning(true);
+  const handleReceiptScanResult = (data, { mode }) => {
+    const { itemized: nextItemized, formPatch, warning } = applyReceiptScanResult({
+      data,
+      mode,
+      currentItemized: itemized,
+      currentForm: formData,
+      members: group?.members || [],
+      preserveDate: false,
+    });
+    setItemized(nextItemized);
+    setFormData(prev => ({ ...prev, ...formPatch }));
+    setReceiptWarning(warning);
     setError('');
-    try {
-      const image = await compressImage(file);
-      const { data } = await api.post('/api/receipts/scan', { groupId, image, itemLanguage });
-      const everyone = group.members.map(member => member.user);
-      setItemized({
-        // Default: everyone shares everything; tap to change the exceptions
-        items: data.items.map(item => ({ ...item, assignees: [...everyone] })),
-        adjustments: data.adjustments,
-        // Tax already taken off at the till (tax-free sale), if the receipt shows one
-        taxRefund: data.taxRefund > 0 ? { received: data.taxRefund } : null,
-        receipt: data.receipt
-      });
-      setFormData(prev => ({
-        ...prev,
-        description: prev.description || data.merchant || '',
-        // Amount is the bill before any tax refund (see netOfRefund)
-        amount: String(Math.round((data.total + (data.taxRefund || 0)) * 100) / 100),
-        currency: data.currency || prev.currency,
-        date: data.date ? toDatetimeLocal(data.date) : prev.date,
-        splitType: 'itemized'
-      }));
-    } catch (err) {
-      setError(err.response?.data?.error || err.message || 'Could not read this receipt');
-    } finally {
-      setScanning(false);
-    }
+  };
+
+  const handleReceiptsChange = (nextReceipts) => {
+    setAttachedReceipts(nextReceipts);
+    if (nextReceipts.length === 0) setReceiptWarning('');
   };
 
   const leaveItemized = () => {
     setItemized(null);
+    setReceiptWarning('');
     setFormData(prev => ({ ...prev, splitType: 'equal' }));
     calculateEqualSplits(parseFloat(formData.amount) || 0);
   };
@@ -305,6 +284,16 @@ const AddExpense = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    if (scanning) {
+      return;
+    }
+
+    if (pendingReceiptCount > 0) {
+      setError('Please read or remove your pending receipt photo(s) before saving.');
+      window.scrollTo?.({ top: 0, behavior: 'smooth' });
+      return;
+    }
     
     // Validate payer selection
     if (isMultiplePayers) {
@@ -343,11 +332,14 @@ const AddExpense = () => {
         groupId,
         splits: activeSplits
       };
-      if (formData.splitType === 'itemized') {
+      if (attachedReceipts.length > 0) {
+        expenseData.receipts = attachedReceipts;
+        expenseData.receipt = attachedReceipts[0];
+      }
+      if (formData.splitType === 'itemized' && itemized) {
         // The API derives the splits from the items; send the preview anyway
         expenseData.items = itemized.items;
         expenseData.adjustments = itemized.adjustments;
-        expenseData.receipt = itemized.receipt;
         // Amount in the form is before the tax refund; the expense is saved net of it
         expenseData.taxRefund = cleanTaxRefund(itemized.taxRefund);
         expenseData.amount = netOfRefund(formData.amount, itemized.taxRefund, formData.currency);
@@ -404,38 +396,21 @@ const AddExpense = () => {
       {error && <div className="error-message">{error}</div>}
 
       <form onSubmit={handleSubmit} className="expense-form">
-        <div className="receipt-scan">
-          <div className="receipt-scan-text">
-            {scanning ? 'Reading your receipt…' : itemized ? 'Receipt scanned' : 'Have a receipt?'}
-            <small>
-              {scanning ? 'This usually takes 5–10 seconds' :
-               itemized ? 'Check the items below and choose who shares each one' :
-               'Scan it to fill in the items, then choose who shares what'}
-            </small>
+        <ReceiptScanner
+          key={groupId}
+          groupId={groupId}
+          hasItems={formData.splitType === 'itemized' && Boolean(itemized)}
+          scanning={scanning}
+          onScanningChange={setScanning}
+          onReceiptsChange={handleReceiptsChange}
+          onPendingCountChange={setPendingReceiptCount}
+          onScanResult={handleReceiptScanResult}
+        />
+        {receiptWarning && (
+          <div className="receipt-scan-notice receipt-form-warning" role="status">
+            {receiptWarning}
           </div>
-          <input
-            ref={receiptInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleReceiptFile}
-            disabled={scanning}
-            hidden
-          />
-          <div className="receipt-scan-actions">
-            <button type="button" disabled={scanning} onClick={() => receiptInputRef.current?.click()}>
-              <i className="fi fi-rr-camera"></i> {itemized ? 'Rescan' : 'Scan receipt'}
-            </button>
-            <label className="receipt-language">
-              Item names
-              <select value={itemLanguage} onChange={(e) => changeItemLanguage(e.target.value)} disabled={scanning}>
-                <option value="original">As printed</option>
-                <option value="zh-TW">繁體中文</option>
-                <option value="en">English</option>
-              </select>
-            </label>
-          </div>
-        </div>
+        )}
 
         <div className="form-group">
           <label htmlFor="description">Name</label>
@@ -626,6 +601,12 @@ const AddExpense = () => {
         </div>
         )}
 
+        {pendingReceiptCount > 0 && (
+          <div className="receipt-pending-submit-hint" role="status">
+            You have {pendingReceiptCount} unread receipt {pendingReceiptCount === 1 ? 'photo' : 'photos'} at the top. Read or remove {pendingReceiptCount === 1 ? 'it' : 'them'} before saving.
+          </div>
+        )}
+
         <div className="form-actions">
           <button
             type="button"
@@ -636,7 +617,7 @@ const AddExpense = () => {
           </button>
           <button
             type="submit"
-            disabled={submitting || !isValid}
+            disabled={submitting || scanning || !isValid}
             className="button primary"
           >
             {submitting ? 'Adding...' : 'Add Expense'}
@@ -679,7 +660,10 @@ const AddExpense = () => {
           { label: 'JPY - Japanese Yen', value: 'JPY' }
         ]}
         selectedValue={formData.currency}
-        onSelect={(value) => setFormData(prev => ({ ...prev, currency: value }))}
+        onSelect={(value) => {
+          setFormData(prev => ({ ...prev, currency: value }));
+          setReceiptWarning('');
+        }}
       />
 
       <PaidByPopup
