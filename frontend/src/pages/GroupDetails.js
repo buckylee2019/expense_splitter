@@ -5,6 +5,7 @@ import CategoryBadge from '../components/CategoryBadge';
 import AddMember from '../components/AddMember';
 import SettlementModal from '../components/SettlementModal';
 import UserPhoto from '../components/UserPhoto';
+import { getCurrencySymbol } from '../data/currencies';
 
 const GroupDetails = () => {
   const { groupId } = useParams();
@@ -117,27 +118,32 @@ const GroupDetails = () => {
 
   // Calculate user's debt/credit for a specific expense
   const calculateUserExpenseBalance = (expense) => {
-    if (!currentUser || !expense.splits) return null;
+    const conv = expense.conversion;
+    const splits = conv ? conv.splits : expense.splits;
+    if (!currentUser || !splits) return null;
     
     // Find user's split
-    const userSplit = expense.splits.find(split => 
+    const userSplit = splits.find(split => 
       split.user === currentUser.id || split.userId === currentUser.id
     );
     
     if (!userSplit) return null;
     
     const userOwes = userSplit.amount;
+    const effectivePaidBy = conv ? conv.paidBy : expense.paidBy;
+    const effectiveAmount = conv ? conv.amount : expense.amount;
+    const effectiveCurrency = conv ? conv.targetCurrency : (expense.currency || 'TWD');
     
     // Calculate how much the user paid
     let userPaid = 0;
     
-    if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
+    if (expense.isMultiplePayers && Array.isArray(effectivePaidBy)) {
       // Multiple payers - find user's contribution
-      const userPayer = expense.paidBy.find(payer => payer.userId === currentUser.id);
+      const userPayer = effectivePaidBy.find(payer => payer.userId === currentUser.id);
       userPaid = userPayer ? userPayer.amount : 0;
-    } else if (expense.paidBy === currentUser.id) {
+    } else if (effectivePaidBy === currentUser.id) {
       // Single payer - user paid the full amount
-      userPaid = expense.amount;
+      userPaid = effectiveAmount;
     }
     
     // Calculate net balance (what user paid minus what they owe)
@@ -148,23 +154,23 @@ const GroupDetails = () => {
       return {
         type: 'credit',
         amount: netBalance,
-        currency: expense.currency || 'TWD',
-        message: `You get back ${netBalance.toFixed(2)} ${expense.currency || 'TWD'}`
+        currency: effectiveCurrency,
+        message: `You get back ${netBalance.toFixed(2)} ${effectiveCurrency}`
       };
     } else if (netBalance < 0) {
       // User owes money
       return {
         type: 'debt',
         amount: Math.abs(netBalance),
-        currency: expense.currency || 'TWD',
-        message: `You owe ${Math.abs(netBalance).toFixed(2)} ${expense.currency || 'TWD'}`
+        currency: effectiveCurrency,
+        message: `You owe ${Math.abs(netBalance).toFixed(2)} ${effectiveCurrency}`
       };
     } else {
       // User is settled (paid exactly what they owe)
       return {
         type: 'settled',
         amount: 0,
-        currency: expense.currency || 'TWD',
+        currency: effectiveCurrency,
         message: `You're settled`
       };
     }
@@ -409,8 +415,9 @@ const GroupDetails = () => {
       if (item.type === 'settlement') {
         // Process settlements: adjust net balance
         const settlement = item;
-        const currency = settlement.currency || 'TWD';
-        const amount = parseFloat(settlement.amount) || 0;
+        const conv = settlement.conversion;
+        const currency = conv ? conv.targetCurrency : (settlement.currency || 'TWD');
+        const amount = parseFloat(conv ? conv.amount : settlement.amount) || 0;
 
         if (!byCurrency[currency]) {
           byCurrency[currency] = { totalGroupSpending: 0, totalUserPaid: 0, totalUserShare: 0, settlements: 0 };
@@ -429,8 +436,11 @@ const GroupDetails = () => {
       
       expenseCount++;
       const expense = item;
-      const currency = expense.currency || 'TWD';
-      const amount = parseFloat(expense.amount) || 0;
+      const conv = expense.conversion;
+      const currency = conv ? conv.targetCurrency : (expense.currency || 'TWD');
+      const amount = parseFloat(conv ? conv.amount : expense.amount) || 0;
+      const effectivePaidBy = conv ? conv.paidBy : expense.paidBy;
+      const effectiveSplits = conv ? conv.splits : expense.splits;
 
       if (!byCurrency[currency]) {
         byCurrency[currency] = { totalGroupSpending: 0, totalUserPaid: 0, totalUserShare: 0, settlements: 0 };
@@ -439,17 +449,17 @@ const GroupDetails = () => {
       byCurrency[currency].totalGroupSpending += amount;
 
       // Check if current user paid for this expense
-      if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
-        const userPayer = expense.paidBy.find(p => p.userId === currentUserId);
+      if (expense.isMultiplePayers && Array.isArray(effectivePaidBy)) {
+        const userPayer = effectivePaidBy.find(p => p.userId === currentUserId);
         if (userPayer) {
           byCurrency[currency].totalUserPaid += parseFloat(userPayer.amount) || 0;
         }
-      } else if (expense.paidBy === currentUserId) {
+      } else if (effectivePaidBy === currentUserId) {
         byCurrency[currency].totalUserPaid += amount;
       }
 
       // Find user's split amount
-      const userSplit = expense.splits?.find(split => 
+      const userSplit = effectiveSplits?.find(split => 
         (split.user === currentUserId || split.userId === currentUserId)
       );
       if (userSplit) {
@@ -540,7 +550,7 @@ const GroupDetails = () => {
               <>
                 <div className="summary-header-controls">
                   <span className="card-subtitle">
-                    {group.name} • {group.currency || 'TWD'} • 
+                    {group.name} • {group.targetCurrency ? `Settling in ${group.targetCurrency}` : (group.currency || 'TWD')} • 
                     {showCurrentMonthOnly ? (
                       <span className="current-month-indicator">
                         <i className="fi fi-rr-calendar"></i> {getCurrentMonthName()} ({groupSummary.expenseCount} of {groupSummary.totalExpenseCount} expenses)
@@ -705,21 +715,6 @@ const GroupDetails = () => {
             
             <div className="balances-summary">
               {(() => {
-                // Helper function to get currency symbol
-                const getCurrencySymbol = (currency) => {
-                  const symbols = {
-                    'TWD': 'NT$',
-                    'USD': '$',
-                    'JPY': '¥',
-                    'EUR': '€',
-                    'GBP': '£',
-                    'CNY': '¥',
-                    'HKD': 'HK$',
-                    'SGD': 'S$'
-                  };
-                  return symbols[currency] || currency;
-                };
-
                 // Group balances by user
                 const userBalances = {};
                 
@@ -1031,6 +1026,11 @@ const GroupDetails = () => {
                         <div className="expense-payer-amount">
                           <span className="expense-payer-name">{expense.paidByName || 'Unknown'}</span>
                           &nbsp;Paid {expense.currency || 'TWD'} {expense.amount.toFixed(0)}
+                          {expense.conversion && (
+                            <span className="expense-conversion-inline">
+                              (≈ {expense.conversion.targetCurrency} {expense.conversion.amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })})
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1210,6 +1210,10 @@ const GroupDetails = () => {
         <SettlementModal
           balance={selectedBalance}
           groupId={groupId}
+          groupCurrencies={[
+            ...(group?.usedCurrencies || []),
+            ...(group?.targetCurrency ? [group.targetCurrency] : [])
+          ]}
           currentUser={currentUser}
           onComplete={handleSettlementComplete}
           onCancel={() => setShowSettlementModal(false)}
@@ -1265,22 +1269,7 @@ const GroupDetails = () => {
                         
                         <div className="debt-amount-large">
                           <span className="amount">
-                            {(() => {
-                              const getCurrencySymbol = (currency) => {
-                                const symbols = {
-                                  'TWD': 'NT$',
-                                  'USD': '$',
-                                  'JPY': '¥',
-                                  'EUR': '€',
-                                  'GBP': '£',
-                                  'CNY': '¥',
-                                  'HKD': 'HK$',
-                                  'SGD': 'S$'
-                                };
-                                return symbols[currency] || currency;
-                              };
-                              return `${getCurrencySymbol(debt.currency)} ${debt.amount.toFixed(2)}`;
-                            })()}
+                            {`${getCurrencySymbol(debt.currency)} ${debt.amount.toFixed(2)}`}
                           </span>
                         </div>
                       </div>
@@ -1301,20 +1290,6 @@ const GroupDetails = () => {
                         <span className="stat-label">Total Amount:</span>
                         <span className="stat-value">
                           {(() => {
-                            const getCurrencySymbol = (currency) => {
-                              const symbols = {
-                                'TWD': 'NT$',
-                                'USD': '$',
-                                'JPY': '¥',
-                                'EUR': '€',
-                                'GBP': '£',
-                                'CNY': '¥',
-                                'HKD': 'HK$',
-                                'SGD': 'S$'
-                              };
-                              return symbols[currency] || currency;
-                            };
-                            
                             // Group by currency and sum
                             const currencyTotals = {};
                             groupDebts.forEach(debt => {

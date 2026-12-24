@@ -13,7 +13,7 @@
 // Copy of src/utils/itemizedSplit.js (the API recomputes with that one and is
 // authoritative); used here for the live preview. Keep the two in sync.
 
-const ZERO_DECIMAL_CURRENCIES = ['TWD', 'JPY', 'KRW'];
+const ZERO_DECIMAL_CURRENCIES = ['TWD', 'JPY', 'KRW', 'HUF', 'VND'];
 
 class ItemizedSplitError extends Error {
   constructor(code, message) {

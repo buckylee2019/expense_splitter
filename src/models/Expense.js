@@ -11,6 +11,7 @@ class Expense {
     this.description = data.description;
     this.amount = data.amount;
     this.currency = data.currency || 'TWD';
+    this.exchangeRateOverride = data.exchangeRateOverride || null;
     this.category = data.category;
     this.paidBy = data.paidBy;
     this.isMultiplePayers = data.isMultiplePayers || false;

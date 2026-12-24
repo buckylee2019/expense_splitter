@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
+import { getGroupedCurrencyOptions } from '../data/currencies';
 
-const SettlementModal = ({ balance, groupId, currentUser, onComplete, onCancel }) => {
+const SettlementModal = ({ balance, groupId, groupCurrencies = [], currentUser, onComplete, onCancel }) => {
   const [formData, setFormData] = useState({
     fromUserId: '',
     toUserId: '',
@@ -56,6 +57,10 @@ const SettlementModal = ({ balance, groupId, currentUser, onComplete, onCancel }
 
   const fromUserName = balance?.type === 'you_owe' ? 'You' : (balance?.user?.name || 'Select User');
   const toUserName = balance?.type === 'you_owe' ? (balance?.user?.name || 'Select User') : 'You';
+  const currencyGroups = getGroupedCurrencyOptions({
+    currentCurrency: formData.currency,
+    groupCurrencies
+  });
 
   return (
     <div className="modal-overlay">
@@ -107,10 +112,20 @@ const SettlementModal = ({ balance, groupId, currentUser, onComplete, onCancel }
                 value={formData.currency}
                 onChange={handleChange}
               >
-                <option value="TWD">TWD</option>
-                <option value="USD">USD</option>
-                <option value="EUR">EUR</option>
-                <option value="JPY">JPY</option>
+                <optgroup label="Common / Group">
+                  {currencyGroups.primaryOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="More Currencies">
+                  {currencyGroups.moreOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </div>
           </div>

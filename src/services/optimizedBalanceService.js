@@ -1,6 +1,18 @@
 const Expense = require('../models/Expense');
 const Settlement = require('../models/Settlement');
 const User = require('../models/User');
+const Group = require('../models/Group');
+const { safeConvertExpense, safeConvertSettlement } = require('./exchangeRateService');
+
+const resolveGroupTargetCurrency = async (groupId) => {
+  if (!groupId) return null;
+  try {
+    const group = await Group.findById(groupId);
+    return group?.targetCurrency || null;
+  } catch {
+    return null;
+  }
+};
 
 /**
  * Optimized Balance Calculation Service
@@ -69,7 +81,6 @@ const calculateOptimizedBalances = async (userId, groupId = null) => {
  */
 const calculateGlobalNetBalances = async (userId) => {
   // Get all groups the user is involved in
-  const Group = require('../models/Group');
   const allGroups = await Group.findByUserId(userId);
   
   // Initialize global net balances
@@ -78,7 +89,7 @@ const calculateGlobalNetBalances = async (userId) => {
   // Process each group separately and aggregate the results
   for (const group of allGroups) {
     // Calculate net balances for this specific group
-    const groupNetBalances = await calculateNetBalances(userId, group.id);
+    const groupNetBalances = await calculateNetBalances(userId, group.id, group.targetCurrency || null);
     
     // Aggregate into global balances
     Object.entries(groupNetBalances).forEach(([uid, currencies]) => {
@@ -102,9 +113,10 @@ const calculateGlobalNetBalances = async (userId) => {
  * Calculate net balance for each user (what they're owed minus what they owe)
  * @param {string} userId - Current user ID
  * @param {string} groupId - Optional group ID
+ * @param {string|null|undefined} targetCurrencyOverride - Optional pre-fetched group targetCurrency
  * @returns {Object} - Net balances by user and currency
  */
-const calculateNetBalances = async (userId, groupId = null) => {
+const calculateNetBalances = async (userId, groupId = null, targetCurrencyOverride = undefined) => {
   // Get expenses based on scope
   let expenses;
   if (groupId) {
@@ -114,6 +126,10 @@ const calculateNetBalances = async (userId, groupId = null) => {
     // For global calculations, get all expenses involving the current user
     expenses = await Expense.findByUserId(userId);
   }
+
+  const targetCurrency = targetCurrencyOverride !== undefined
+    ? targetCurrencyOverride
+    : await resolveGroupTargetCurrency(groupId);
 
   // Get all users involved in these expenses
   const allUserIds = new Set();
@@ -137,8 +153,12 @@ const calculateNetBalances = async (userId, groupId = null) => {
   });
 
   // Calculate net balances from expenses
-  expenses.forEach(expense => {
-    const currency = expense.currency || 'TWD';
+  for (const expense of expenses) {
+    const conversion = targetCurrency ? await safeConvertExpense(expense, targetCurrency) : null;
+    const currency = conversion ? conversion.targetCurrency : (expense.currency || 'TWD');
+    const amount = conversion ? conversion.amount : expense.amount;
+    const paidBy = conversion ? conversion.paidBy : expense.paidBy;
+    const splits = conversion ? conversion.splits : expense.splits;
     
     // Initialize currency for all users if not exists
     Array.from(allUserIds).forEach(uid => {
@@ -148,24 +168,24 @@ const calculateNetBalances = async (userId, groupId = null) => {
     });
     
     // Payers get credited for what they paid
-    if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
-      expense.paidBy.forEach(payer => {
+    if (expense.isMultiplePayers && Array.isArray(paidBy)) {
+      paidBy.forEach(payer => {
         if (payer.userId && netBalances[payer.userId]) {
           netBalances[payer.userId][currency] += Number(payer.amount) || 0;
         }
       });
-    } else if (expense.paidBy && netBalances[expense.paidBy]) {
-      netBalances[expense.paidBy][currency] += expense.amount;
+    } else if (paidBy && netBalances[paidBy]) {
+      netBalances[paidBy][currency] += amount;
     }
     
     // Each person in splits gets debited for their share
-    expense.splits.forEach(split => {
+    splits.forEach(split => {
       const splitUserId = split.user || split.userId;
       if (splitUserId && netBalances[splitUserId]) {
         netBalances[splitUserId][currency] -= split.amount;
       }
     });
-  });
+  }
 
   // Apply settlements to adjust net balances
   let settlements;
@@ -176,8 +196,10 @@ const calculateNetBalances = async (userId, groupId = null) => {
     settlements = await Settlement.findByUserId(userId);
   }
 
-  settlements.forEach(settlement => {
-    const currency = settlement.currency || 'TWD';
+  for (const settlement of settlements) {
+    const conversion = targetCurrency ? await safeConvertSettlement(settlement, targetCurrency) : null;
+    const currency = conversion ? conversion.targetCurrency : (settlement.currency || 'TWD');
+    const amount = conversion ? conversion.amount : settlement.amount;
     const fromUser = settlement.from;
     const toUser = settlement.to;
     
@@ -188,9 +210,9 @@ const calculateNetBalances = async (userId, groupId = null) => {
     if (!netBalances[toUser][currency]) netBalances[toUser][currency] = 0;
     
     // Settlement: fromUser paid toUser
-    netBalances[fromUser][currency] += settlement.amount; // fromUser owes less (net balance improves)
-    netBalances[toUser][currency] -= settlement.amount;   // toUser is owed less (net balance decreases)
-  });
+    netBalances[fromUser][currency] += amount; // fromUser owes less (net balance improves)
+    netBalances[toUser][currency] -= amount;   // toUser is owed less (net balance decreases)
+  }
 
   return netBalances;
 };
@@ -339,8 +361,11 @@ const calculateSummary = (balances) => {
  */
 const getGroupOptimizedTransfers = async (groupId) => {
   try {
-    // Get all expenses in the group
-    const expenses = await Expense.findByGroupId(groupId);
+    // Get all expenses in the group and targetCurrency
+    const [expenses, targetCurrency] = await Promise.all([
+      Expense.findByGroupId(groupId),
+      resolveGroupTargetCurrency(groupId)
+    ]);
     
     // Get all users in the group
     const allUserIds = new Set();
@@ -364,8 +389,12 @@ const getGroupOptimizedTransfers = async (groupId) => {
     });
     
     // Process expenses
-    expenses.forEach(expense => {
-      const currency = expense.currency || 'TWD';
+    for (const expense of expenses) {
+      const conversion = targetCurrency ? await safeConvertExpense(expense, targetCurrency) : null;
+      const currency = conversion ? conversion.targetCurrency : (expense.currency || 'TWD');
+      const amount = conversion ? conversion.amount : expense.amount;
+      const paidBy = conversion ? conversion.paidBy : expense.paidBy;
+      const splits = conversion ? conversion.splits : expense.splits;
       
       Array.from(allUserIds).forEach(uid => {
         if (!netBalances[uid][currency]) {
@@ -373,28 +402,30 @@ const getGroupOptimizedTransfers = async (groupId) => {
         }
       });
       
-      if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
-        expense.paidBy.forEach(payer => {
+      if (expense.isMultiplePayers && Array.isArray(paidBy)) {
+        paidBy.forEach(payer => {
           if (payer.userId && netBalances[payer.userId]) {
             netBalances[payer.userId][currency] += Number(payer.amount) || 0;
           }
         });
-      } else if (expense.paidBy && netBalances[expense.paidBy]) {
-        netBalances[expense.paidBy][currency] += expense.amount;
+      } else if (paidBy && netBalances[paidBy]) {
+        netBalances[paidBy][currency] += amount;
       }
       
-      expense.splits.forEach(split => {
+      splits.forEach(split => {
         const splitUserId = split.user || split.userId;
         if (splitUserId && netBalances[splitUserId]) {
           netBalances[splitUserId][currency] -= split.amount;
         }
       });
-    });
+    }
     
     // Apply settlements to net balances
     const settlements = await Settlement.findByGroupId(groupId);
-    settlements.forEach(settlement => {
-      const currency = settlement.currency || 'TWD';
+    for (const settlement of settlements) {
+      const conversion = targetCurrency ? await safeConvertSettlement(settlement, targetCurrency) : null;
+      const currency = conversion ? conversion.targetCurrency : (settlement.currency || 'TWD');
+      const amount = conversion ? conversion.amount : settlement.amount;
       const fromUser = settlement.from;
       const toUser = settlement.to;
       
@@ -406,9 +437,9 @@ const getGroupOptimizedTransfers = async (groupId) => {
       // When fromUser pays toUser:
       // - fromUser's debt decreases (net balance increases)
       // - toUser's credit decreases (net balance decreases)
-      netBalances[fromUser][currency] += settlement.amount;
-      netBalances[toUser][currency] -= settlement.amount;
-    });
+      netBalances[fromUser][currency] += amount;
+      netBalances[toUser][currency] -= amount;
+    }
     
     // Generate optimized transfers from adjusted net balances
     const optimizedTransfers = optimizeTransfers(netBalances);

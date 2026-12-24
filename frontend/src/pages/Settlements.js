@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
 import '../styles/Settlements.css';
+import { getGroupedCurrencyOptions } from '../data/currencies';
 
 const Settlements = () => {
   const [settlements, setSettlements] = useState([]);
@@ -99,6 +100,7 @@ const Settlements = () => {
       // Reset form data
       let nextToUserId = '';
       let nextAmount = '';
+      let nextCurrency = groupData?.targetCurrency || 'TWD';
       let nextNotes = '';
       
       // If there are balances, suggest the first one
@@ -110,6 +112,7 @@ const Settlements = () => {
           const userName = member?.userName || member?.name || member?.email || firstBalance.user.name || firstBalance.user.id;
           nextToUserId = firstBalance.user.id;
           nextAmount = firstBalance.amount.toFixed(2);
+          nextCurrency = firstBalance.currency || groupData?.targetCurrency || 'TWD';
           nextNotes = `Settling balance with ${userName}`;
         }
       }
@@ -118,7 +121,7 @@ const Settlements = () => {
         fromUserId: currentUser?.id || '',
         toUserId: nextToUserId,
         amount: nextAmount,
-        currency: 'TWD',
+        currency: nextCurrency,
         groupId,
         method: 'cash',
         notes: nextNotes,
@@ -145,6 +148,7 @@ const Settlements = () => {
           ...prev,
           toUserId: userId,
           amount: userBalance.amount.toFixed(2),
+          currency: userBalance.currency || prev.currency || 'TWD',
           notes: `Settling balance with ${userName}`
         }));
       } else {
@@ -500,11 +504,33 @@ const Settlements = () => {
                       }))}
                       disabled={loading}
                     >
-                      <option value="USD">USD - US Dollar</option>
-                      <option value="EUR">EUR - Euro</option>
-                      <option value="GBP">GBP - British Pound</option>
-                      <option value="TWD">TWD - Taiwan Dollar</option>
-                      <option value="JPY">JPY - Japanese Yen</option>
+                      {(() => {
+                        const grouped = getGroupedCurrencyOptions({
+                          currentCurrency: formData.currency,
+                          groupCurrencies: [
+                            ...(selectedGroup?.usedCurrencies || []),
+                            ...(selectedGroup?.targetCurrency ? [selectedGroup.targetCurrency] : [])
+                          ]
+                        });
+                        return (
+                          <>
+                            <optgroup label="Common / Group">
+                              {grouped.primaryOptions.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="More Currencies">
+                              {grouped.moreOptions.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </>
+                        );
+                      })()}
                     </select>
                   </div>
                 </div>
@@ -653,11 +679,34 @@ const Settlements = () => {
                     value={editFormData.currency}
                     onChange={(e) => setEditFormData(prev => ({ ...prev, currency: e.target.value }))}
                   >
-                    <option value="USD">USD - US Dollar</option>
-                    <option value="EUR">EUR - Euro</option>
-                    <option value="GBP">GBP - British Pound</option>
-                    <option value="TWD">TWD - Taiwan Dollar</option>
-                    <option value="JPY">JPY - Japanese Yen</option>
+                    {(() => {
+                      const editGroup = groups.find(g => g.id === editFormData.groupId);
+                      const grouped = getGroupedCurrencyOptions({
+                        currentCurrency: editFormData.currency,
+                        groupCurrencies: [
+                          ...(editGroup?.usedCurrencies || []),
+                          ...(editGroup?.targetCurrency ? [editGroup.targetCurrency] : [])
+                        ]
+                      });
+                      return (
+                        <>
+                          <optgroup label="Common / Group">
+                            {grouped.primaryOptions.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="More Currencies">
+                            {grouped.moreOptions.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </>
+                      );
+                    })()}
                   </select>
                 </div>
               </div>

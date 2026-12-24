@@ -4,6 +4,7 @@ const User = require('../models/User');
 const Expense = require('../models/Expense');
 const { authMiddleware } = require('../utils/auth');
 const s3Service = require('../utils/gcs');
+const { normalizeCurrencyCode } = require('../services/exchangeRateService');
 
 const router = express.Router();
 
@@ -73,11 +74,14 @@ router.get('/', authMiddleware, async (req, res) => {
 // Create new group
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    const { name, description } = req.body;
+    const { name, description, targetCurrency } = req.body;
+    const normalizedTargetCurrency = normalizeCurrencyCode(targetCurrency);
 
     const group = await Group.create({
       name,
       description,
+      targetCurrency: normalizedTargetCurrency,
+      usedCurrencies: normalizedTargetCurrency ? [normalizedTargetCurrency] : [],
       members: [{
         user: req.user.id,
         role: 'admin',
@@ -109,6 +113,23 @@ router.get('/:id', authMiddleware, async (req, res) => {
 
     // Populate member names
     const populatedGroup = await populateMemberNames(group);
+
+    // Derive usedCurrencies for older groups that have not yet recorded them
+    if (!Array.isArray(populatedGroup.usedCurrencies) || populatedGroup.usedCurrencies.length === 0) {
+      try {
+        const expenses = await Expense.findByGroupId(req.params.id);
+        const derived = [];
+        for (const expense of expenses || []) {
+          const code = (expense.currency || '').toUpperCase();
+          if (code && !derived.includes(code)) {
+            derived.push(code);
+          }
+        }
+        populatedGroup.usedCurrencies = derived;
+      } catch {
+        populatedGroup.usedCurrencies = [];
+      }
+    }
 
     res.json(populatedGroup);
   } catch (error) {
@@ -230,7 +251,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 // Update group
 router.put('/:id', authMiddleware, async (req, res) => {
   try {
-    const { name, description } = req.body;
+    const { name, description, targetCurrency } = req.body;
     const group = await Group.findById(req.params.id);
 
     if (!group) {
@@ -245,6 +266,9 @@ router.put('/:id', authMiddleware, async (req, res) => {
     // Update group details
     if (name) group.name = name;
     if (description !== undefined) group.description = description;
+    if (targetCurrency !== undefined) {
+      group.targetCurrency = normalizeCurrencyCode(targetCurrency);
+    }
     
     await group.save();
 

@@ -3,11 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import MemberPicker from '../components/MemberPicker';
 import UserPhoto from '../components/UserPhoto';
+import { getGroupedCurrencyOptions } from '../data/currencies';
 
 const CreateGroup = () => {
   const [formData, setFormData] = useState({
     name: '',
-    description: ''
+    description: '',
+    targetCurrency: ''
   });
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -37,7 +39,10 @@ const CreateGroup = () => {
 
     try {
       // Create the group first
-      const groupResponse = await api.post('/api/groups', formData);
+      const groupResponse = await api.post('/api/groups', {
+        ...formData,
+        targetCurrency: formData.targetCurrency || null
+      });
       const groupId = groupResponse.data.group.id;
 
       // Add members to the group
@@ -55,6 +60,11 @@ const CreateGroup = () => {
       setLoading(false);
     }
   };
+
+  const targetCurrencyGroups = getGroupedCurrencyOptions({
+    currentCurrency: formData.targetCurrency,
+    includeNoneOption: true
+  });
 
   return (
     <div className="create-group">
@@ -84,6 +94,34 @@ const CreateGroup = () => {
             placeholder="What's this group for?"
             rows="3"
           />
+        </div>
+
+        <div className="form-group">
+          <label htmlFor="targetCurrency">Target Settlement Currency (Optional)</label>
+          <select
+            id="targetCurrency"
+            name="targetCurrency"
+            value={formData.targetCurrency}
+            onChange={handleChange}
+          >
+            <optgroup label="Common">
+              {targetCurrencyGroups.primaryOptions.map((option) => (
+                <option key={option.value || 'none'} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="More Currencies">
+              {targetCurrencyGroups.moreOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          <small className="form-help">
+            When set, foreign-currency expenses automatically convert using each expense date's daily exchange rate (and can be fine-tuned per expense).
+          </small>
         </div>
 
         <div className="members-section">

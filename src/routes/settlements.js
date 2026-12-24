@@ -4,8 +4,34 @@ const Expense = require('../models/Expense');
 const User = require('../models/User');
 const Group = require('../models/Group');
 const { authMiddleware } = require('../utils/auth');
+const { safeConvertSettlement } = require('../services/exchangeRateService');
 
 const router = express.Router();
+
+const attachSettlementConversions = async (settlements, knownGroup = null) => {
+  const groupCache = new Map();
+  if (knownGroup && knownGroup.id) {
+    groupCache.set(knownGroup.id, knownGroup);
+  }
+  return Promise.all(
+    settlements.map(async (settlement) => {
+      const data = settlement.toJSON ? settlement.toJSON() : { ...settlement };
+      if (!data.group) return data;
+      let group = groupCache.get(data.group);
+      if (group === undefined) {
+        try {
+          group = await Group.findById(data.group);
+        } catch {
+          group = null;
+        }
+        groupCache.set(data.group, group || null);
+      }
+      if (!group || !group.targetCurrency) return data;
+      const conversion = await safeConvertSettlement(data, group.targetCurrency);
+      return conversion ? { ...data, conversion } : data;
+    })
+  );
+};
 
 // Get user's settlements
 router.get('/', authMiddleware, async (req, res) => {
@@ -14,12 +40,15 @@ router.get('/', authMiddleware, async (req, res) => {
     
     if (groupId) {
       // Get all settlements for a specific group
-      const settlements = await Settlement.findByGroupId(groupId);
-      res.json(settlements);
+      const [settlements, group] = await Promise.all([
+        Settlement.findByGroupId(groupId),
+        Group.findById(groupId).catch(() => null)
+      ]);
+      res.json(await attachSettlementConversions(settlements, group));
     } else {
       // Get user's settlements
       const settlements = await Settlement.findByUserId(req.user.id);
-      res.json(settlements);
+      res.json(await attachSettlementConversions(settlements));
     }
   } catch (error) {
     res.status(400).json({ error: error.message });
