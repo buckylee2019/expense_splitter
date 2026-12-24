@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import UserPhoto from './UserPhoto';
+import { getCurrencySymbol } from '../data/currencies';
 
 const MultiplePaidByPopup = ({ 
   isOpen, 
@@ -63,17 +64,6 @@ const MultiplePaidByPopup = ({
   const amountsMatch = Math.abs(totalPaid - totalAmount) < 0.01;
   const hasOverpayment = totalPaid > totalAmount + 0.01;
   const hasUnderpayment = totalPaid < totalAmount - 0.01;
-
-  const getCurrencySymbol = (curr) => {
-    switch(curr) {
-      case 'TWD': return 'NT$';
-      case 'USD': return '$';
-      case 'EUR': return '€';
-      case 'GBP': return '£';
-      case 'JPY': return '¥';
-      default: return curr;
-    }
-  };
 
   return (
     <div className="popup-overlay" onClick={handleBackdropClick}>

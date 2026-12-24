@@ -5,25 +5,50 @@ const PopupSelector = ({
   onClose, 
   title, 
   options, 
+  defaultOptions = null,
+  showAllLabel = 'Show all options',
   selectedValue, 
   onSelect, 
   displayKey = 'label',
   valueKey = 'value',
   showSearch = false,
-  searchPlaceholder = 'Search...'
+  searchPlaceholder = 'Search...',
+  getCustomOption = null
 }) => {
   const [searchTerm, setSearchTerm] = React.useState('');
+  const [showAll, setShowAll] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!isOpen) {
+      setSearchTerm('');
+      setShowAll(false);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const filteredOptions = showSearch 
-    ? options.filter(option => 
-        (option[displayKey] || option).toLowerCase().includes(searchTerm.toLowerCase())
-      )
-    : options;
+  const trimmedSearch = searchTerm.trim().toLowerCase();
+  const isCollapsed = Boolean(defaultOptions && !trimmedSearch && !showAll);
+  const baseOptions = isCollapsed ? defaultOptions : options;
+
+  const filteredOptions = showSearch && trimmedSearch
+    ? options.filter(option => {
+        const displayText = String(typeof option === 'object' ? option[displayKey] : option).toLowerCase();
+        const optionValue = String(typeof option === 'object' ? option[valueKey] : option).toLowerCase();
+        return displayText.includes(trimmedSearch) || optionValue.includes(trimmedSearch);
+      })
+    : baseOptions;
+
+  const customOption = showSearch && getCustomOption
+    ? getCustomOption(searchTerm, options)
+    : null;
+  const displayOptions = customOption ? [...filteredOptions, customOption] : filteredOptions;
+  const hiddenCount = isCollapsed ? Math.max(0, options.length - defaultOptions.length) : 0;
 
   const handleSelect = (option) => {
     const value = typeof option === 'object' ? option[valueKey] : option;
+    setSearchTerm('');
+    setShowAll(false);
     onSelect(value);
     onClose();
   };
@@ -57,14 +82,14 @@ const PopupSelector = ({
         )}
         
         <div className="popup-options">
-          {filteredOptions.map((option, index) => {
+          {displayOptions.map((option, index) => {
             const displayText = typeof option === 'object' ? option[displayKey] : option;
             const optionValue = typeof option === 'object' ? option[valueKey] : option;
             const isSelected = optionValue === selectedValue;
             
             return (
               <div
-                key={index}
+                key={optionValue === '' ? '__empty__' : (optionValue || index)}
                 className={`popup-option ${isSelected ? 'selected' : ''}`}
                 onClick={() => handleSelect(option)}
               >
@@ -73,6 +98,15 @@ const PopupSelector = ({
               </div>
             );
           })}
+          {hiddenCount > 0 && (
+            <button
+              type="button"
+              className="popup-option popup-show-more"
+              onClick={() => setShowAll(true)}
+            >
+              <span className="option-text">{showAllLabel} (+{hiddenCount})</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

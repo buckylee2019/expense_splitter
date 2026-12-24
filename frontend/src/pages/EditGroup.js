@@ -4,6 +4,7 @@ import api from '../services/api';
 import ImageCropper from '../components/ImageCropper';
 import AddMember from '../components/AddMember';
 import UserPhoto from '../components/UserPhoto';
+import { getGroupedCurrencyOptions } from '../data/currencies';
 
 const EditGroup = () => {
   const { id } = useParams();
@@ -14,6 +15,8 @@ const EditGroup = () => {
   const [group, setGroup] = useState({
     name: '',
     description: '',
+    targetCurrency: '',
+    usedCurrencies: [],
     photo: null,
     members: []
   });
@@ -187,7 +190,8 @@ const EditGroup = () => {
     try {
       await api.put(`/api/groups/${id}`, {
         name: group.name,
-        description: group.description
+        description: group.description,
+        targetCurrency: group.targetCurrency || null
       });
 
       if (photoFile) {
@@ -248,6 +252,12 @@ const EditGroup = () => {
     );
   }
 
+  const targetCurrencyGroups = getGroupedCurrencyOptions({
+    currentCurrency: group.targetCurrency || '',
+    groupCurrencies: group.usedCurrencies || [],
+    includeNoneOption: true
+  });
+
   return (
     <div className="container">
       <div className="page-header">
@@ -287,6 +297,33 @@ const EditGroup = () => {
                 placeholder="Enter group description (optional)"
                 rows="3"
               />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="targetCurrency">Target Settlement Currency (Optional)</label>
+              <select
+                id="targetCurrency"
+                value={group.targetCurrency || ''}
+                onChange={(e) => setGroup({ ...group, targetCurrency: e.target.value || null })}
+              >
+                <optgroup label="Common / Group">
+                  {targetCurrencyGroups.primaryOptions.map((option) => (
+                    <option key={option.value || 'none'} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="More Currencies">
+                  {targetCurrencyGroups.moreOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+              <small className="form-help">
+                Convert all foreign-currency expenses into this currency using each expense date's daily exchange rate. Leave unset to keep currencies separate.
+              </small>
             </div>
 
             <div className="form-group">

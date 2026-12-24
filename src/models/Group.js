@@ -11,6 +11,8 @@ class Group {
     this.photo = data.photo || null;
     this.photoUrl = data.photoUrl || null;
     this.members = data.members || [];
+    this.targetCurrency = data.targetCurrency || null;
+    this.usedCurrencies = Array.isArray(data.usedCurrencies) ? data.usedCurrencies : [];
     this.createdBy = data.createdBy;
     this.isActive = data.isActive !== undefined ? data.isActive : true;
     this.createdAt = data.createdAt || new Date().toISOString();

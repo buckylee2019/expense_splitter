@@ -14,6 +14,12 @@ import { applyReceiptScanResult } from '../utils/receiptMerge';
 import { computeItemizedSplits } from '../utils/itemizedSplit';
 import { netOfRefund, cleanTaxRefund } from '../utils/taxRefund';
 import { computeEqualSplits, computeWeightedSplits } from '../utils/splitUtils';
+import ExchangeRateField from '../components/ExchangeRateField';
+import {
+  getGroupedCurrencyOptions,
+  getCurrencySymbol as lookupCurrencySymbol,
+  buildCustomCurrencyOption
+} from '../data/currencies';
 
 const AddExpense = () => {
   const { groupId } = useParams();
@@ -32,6 +38,7 @@ const AddExpense = () => {
     paidBy: '',
     notes: ''
   });
+  const [exchangeRateOverride, setExchangeRateOverride] = useState(null);
   const [splits, setSplits] = useState([]);
   const [weights, setWeights] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -201,15 +208,7 @@ const AddExpense = () => {
   };
 
   // Helper function to get currency symbol
-  const getCurrencySymbol = (curr) => {
-    switch(curr) {
-      case 'TWD': return 'TWD';
-      case 'USD': return '$';
-      case 'EUR': return '€';
-      case 'JPY': return '¥';
-      default: return curr;
-    }
-  };
+  const getCurrencySymbol = (curr) => lookupCurrencySymbol(curr, { twdSymbol: 'TWD' });
 
   // Handle multiple payers
   const handleMultiplePayers = () => {
@@ -238,6 +237,9 @@ const AddExpense = () => {
       preserveDate: false,
     });
     setItemized(nextItemized);
+    if (formPatch.currency && formPatch.currency !== formData.currency) {
+      setExchangeRateOverride(null);
+    }
     setFormData(prev => ({ ...prev, ...formPatch }));
     setReceiptWarning(warning);
     setError('');
@@ -329,6 +331,10 @@ const AddExpense = () => {
       const expenseData = {
         ...formData,
         amount: parseFloat(formData.amount),
+        exchangeRateOverride:
+          group?.targetCurrency && formData.currency !== group.targetCurrency
+            ? exchangeRateOverride
+            : null,
         groupId,
         splits: activeSplits
       };
@@ -546,6 +552,15 @@ const AddExpense = () => {
           </div>
         </div>
 
+        <ExchangeRateField
+          sourceCurrency={formData.currency}
+          targetCurrency={group?.targetCurrency}
+          date={formData.date}
+          amount={formData.amount}
+          override={exchangeRateOverride}
+          onOverrideChange={setExchangeRateOverride}
+        />
+
         {/* Split Configuration */}
         {formData.splitType === 'itemized' && itemized ? (
           <div className="form-group">
@@ -648,23 +663,36 @@ const AddExpense = () => {
         onSelect={(value) => setFormData(prev => ({ ...prev, project: value }))}
       />
 
-      <PopupSelector
-        isOpen={showCurrencyPopup}
-        onClose={() => setShowCurrencyPopup(false)}
-        title="Select Currency"
-        options={[
-          { label: 'TWD - Taiwan Dollar', value: 'TWD' },
-          { label: 'USD - US Dollar', value: 'USD' },
-          { label: 'EUR - Euro', value: 'EUR' },
-          { label: 'GBP - British Pound', value: 'GBP' },
-          { label: 'JPY - Japanese Yen', value: 'JPY' }
-        ]}
-        selectedValue={formData.currency}
-        onSelect={(value) => {
-          setFormData(prev => ({ ...prev, currency: value }));
-          setReceiptWarning('');
-        }}
-      />
+      {(() => {
+        const currencyMenu = getGroupedCurrencyOptions({
+          currentCurrency: formData.currency,
+          groupCurrencies: [
+            ...(group?.usedCurrencies || []),
+            ...(group?.targetCurrency ? [group.targetCurrency] : [])
+          ]
+        });
+        return (
+          <PopupSelector
+            isOpen={showCurrencyPopup}
+            onClose={() => setShowCurrencyPopup(false)}
+            title="Select Currency"
+            defaultOptions={currencyMenu.primaryOptions}
+            options={currencyMenu.allOptions}
+            showAllLabel="More currencies"
+            selectedValue={formData.currency}
+            showSearch={true}
+            searchPlaceholder="Search currency (e.g. HUF, EUR)..."
+            getCustomOption={buildCustomCurrencyOption}
+            onSelect={(value) => {
+              if (value !== formData.currency) {
+                setExchangeRateOverride(null);
+              }
+              setFormData(prev => ({ ...prev, currency: value }));
+              setReceiptWarning('');
+            }}
+          />
+        );
+      })()}
 
       <PaidByPopup
         isOpen={showPaidByPopup}

@@ -51,6 +51,17 @@ describe('computeItemizedSplits', () => {
     expect(splits.map(s => s.amount).sort()).toEqual([33, 33, 34]);
   });
 
+  test('HUF rounds to whole forints and the splits add up exactly', () => {
+    const { splits } = computeItemizedSplits({
+      items: [{ name: 'Gulyás', amount: 3500, assignees: ['amy', 'ben', 'cindy'] }],
+      total: 3500,
+      currency: 'HUF',
+    });
+    expect(splits.every(s => Number.isInteger(s.amount))).toBe(true);
+    expect(sum(splits)).toBe(3500);
+    expect(splits.map(s => s.amount).sort((a, b) => a - b)).toEqual([1166, 1167, 1167]);
+  });
+
   test('two-decimal currencies round to cents and add up exactly', () => {
     const { splits } = computeItemizedSplits({
       items: [{ name: 'Pizza', amount: 10, assignees: ['amy', 'ben', 'cindy'] }],

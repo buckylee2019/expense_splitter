@@ -15,6 +15,13 @@ import { applyReceiptScanResult } from '../utils/receiptMerge';
 import { computeItemizedSplits } from '../utils/itemizedSplit';
 import { netOfRefund, beforeRefund, cleanTaxRefund } from '../utils/taxRefund';
 import { computeEqualSplits, computeWeightedSplits } from '../utils/splitUtils';
+import ExchangeRateField from '../components/ExchangeRateField';
+import {
+  getGroupedCurrencyOptions,
+  getCurrencySymbol as lookupCurrencySymbol,
+  formatCurrencyTriggerLabel,
+  buildCustomCurrencyOption
+} from '../data/currencies';
 
 const EditExpense = () => {
   const { groupId, expenseId } = useParams();
@@ -33,6 +40,7 @@ const EditExpense = () => {
     paidBy: '',
     notes: ''
   });
+  const [exchangeRateOverride, setExchangeRateOverride] = useState(null);
   const [splits, setSplits] = useState([]);
   const [weights, setWeights] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -108,6 +116,7 @@ const EditExpense = () => {
           splitType: expense.splitType || 'equal',
           notes: expense.notes || ''
         });
+        setExchangeRateOverride(expense.exchangeRateOverride || null);
         if (expense.splitType === 'itemized') {
           setItemized({
             items: expense.items || [],
@@ -165,15 +174,7 @@ const EditExpense = () => {
   }, [groupId, expenseId]);
 
   // Helper function to get currency symbol
-  const getCurrencySymbol = (curr) => {
-    switch(curr) {
-      case 'TWD': return 'TWD';
-      case 'USD': return '$';
-      case 'EUR': return '€';
-      case 'JPY': return '¥';
-      default: return curr;
-    }
-  };
+  const getCurrencySymbol = (curr) => lookupCurrencySymbol(curr, { twdSymbol: 'TWD' });
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -258,6 +259,9 @@ const EditExpense = () => {
       preserveDate: true,
     });
     setItemized(nextItemized);
+    if (formPatch.currency && formPatch.currency !== formData.currency) {
+      setExchangeRateOverride(null);
+    }
     setFormData(prev => ({ ...prev, ...formPatch }));
     setReceiptWarning(warning);
     setError('');
@@ -329,6 +333,10 @@ const EditExpense = () => {
       const expenseData = {
         ...formData,
         amount: parseFloat(formData.amount),
+        exchangeRateOverride:
+          group?.targetCurrency && formData.currency !== group.targetCurrency
+            ? exchangeRateOverride
+            : null,
         splits: activeSplits
       };
       if (receiptsDirty) {
@@ -505,11 +513,20 @@ const EditExpense = () => {
             onClick={() => setShowCurrencyPopup(true)}
           >
             <span className="trigger-text">
-              {formData.currency === 'TWD' ? 'TWD' : `${getCurrencySymbol(formData.currency)} ${formData.currency}`}
+              {formatCurrencyTriggerLabel(formData.currency)}
             </span>
             <i className="fi fi-rr-angle-down"></i>
           </div>
         </div>
+
+        <ExchangeRateField
+          sourceCurrency={formData.currency}
+          targetCurrency={group?.targetCurrency}
+          date={formData.date}
+          amount={formData.amount}
+          override={exchangeRateOverride}
+          onOverrideChange={setExchangeRateOverride}
+        />
 
         {/* Paid By Selector */}
         <div className="form-group">
@@ -670,25 +687,37 @@ const EditExpense = () => {
         />
       )}
 
-      {showCurrencyPopup && (
-        <PopupSelector
-          isOpen={showCurrencyPopup}
-          title="Select Currency"
-          options={[
-            { value: 'TWD', label: 'TWD (Taiwan Dollar)' },
-            { value: 'USD', label: '$ USD (US Dollar)' },
-            { value: 'EUR', label: '€ EUR (Euro)' },
-            { value: 'JPY', label: '¥ JPY (Japanese Yen)' }
-          ]}
-          selectedValue={formData.currency}
-          onSelect={(currency) => {
-            setFormData(prev => ({ ...prev, currency }));
-            setReceiptWarning('');
-            setShowCurrencyPopup(false);
-          }}
-          onClose={() => setShowCurrencyPopup(false)}
-        />
-      )}
+      {showCurrencyPopup && (() => {
+        const currencyMenu = getGroupedCurrencyOptions({
+          currentCurrency: formData.currency,
+          groupCurrencies: [
+            ...(group?.usedCurrencies || []),
+            ...(group?.targetCurrency ? [group.targetCurrency] : [])
+          ]
+        });
+        return (
+          <PopupSelector
+            isOpen={showCurrencyPopup}
+            title="Select Currency"
+            defaultOptions={currencyMenu.primaryOptions}
+            options={currencyMenu.allOptions}
+            showAllLabel="More currencies"
+            selectedValue={formData.currency}
+            showSearch={true}
+            searchPlaceholder="Search currency (e.g. HUF, EUR)..."
+            getCustomOption={buildCustomCurrencyOption}
+            onSelect={(currency) => {
+              if (currency !== formData.currency) {
+                setExchangeRateOverride(null);
+              }
+              setFormData(prev => ({ ...prev, currency }));
+              setReceiptWarning('');
+              setShowCurrencyPopup(false);
+            }}
+            onClose={() => setShowCurrencyPopup(false)}
+          />
+        );
+      })()}
 
       {showPaidByPopup && (
         <PaidByPopup

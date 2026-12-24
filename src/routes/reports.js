@@ -5,6 +5,7 @@ const Settlement = require('../models/Settlement');
 const User = require('../models/User');
 const Group = require('../models/Group');
 const { authMiddleware } = require('../utils/auth');
+const { safeConvertExpense } = require('../services/exchangeRateService');
 
 // Get monthly expense report
 router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
@@ -36,35 +37,45 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
         try {
           // Get group details if expense has a group
           let groupName = '';
+          let groupTargetCurrency = null;
           if (expense.group) {
             const group = await Group.findById(expense.group);
             groupName = group ? group.name : '';
+            groupTargetCurrency = group?.targetCurrency || null;
           }
+
+          const conversion = groupTargetCurrency
+            ? await safeConvertExpense(expense, groupTargetCurrency)
+            : null;
+          const effectiveCurrency = conversion ? conversion.targetCurrency : (expense.currency || 'TWD');
+          const effectiveAmount = conversion ? conversion.amount : expense.amount;
+          const effectivePaidBy = conversion ? conversion.paidBy : expense.paidBy;
+          const effectiveSplits = conversion ? conversion.splits : expense.splits;
           
           // Get payer details
           let payerName = '';
           let userPaidAmount = 0;
-          if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
-            payerName = `${expense.paidBy.length} people`;
-            const userPayer = expense.paidBy.find(p => p.userId === userId);
+          if (expense.isMultiplePayers && Array.isArray(effectivePaidBy)) {
+            payerName = `${effectivePaidBy.length} people`;
+            const userPayer = effectivePaidBy.find(p => p.userId === userId);
             userPaidAmount = userPayer ? (Number(userPayer.amount) || 0) : 0;
-          } else if (expense.paidBy) {
-            const payer = await User.findById(expense.paidBy);
+          } else if (effectivePaidBy) {
+            const payer = await User.findById(effectivePaidBy);
             payerName = payer ? (payer.name || payer.email) : '';
-            if (expense.paidBy === userId) {
-              userPaidAmount = expense.amount;
+            if (effectivePaidBy === userId) {
+              userPaidAmount = effectiveAmount;
             }
           }
           
           // Find user's split amount
-          const userSplit = expense.splits.find(split => 
+          const userSplit = effectiveSplits.find(split => 
             (split.user === userId || split.userId === userId)
           );
           const userAmount = userSplit ? userSplit.amount : 0;
           
           // Enhance splits with user names for matrix view
           const enhancedSplits = await Promise.all(
-            expense.splits.map(async (split) => {
+            effectiveSplits.map(async (split) => {
               const splitUserId = split.user || split.userId;
               if (splitUserId) {
                 const user = await User.findById(splitUserId);
@@ -79,6 +90,11 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
           
           return {
             ...expense,
+            originalCurrency: expense.currency || 'TWD',
+            originalAmount: expense.amount,
+            currency: effectiveCurrency,
+            amount: effectiveAmount,
+            conversion: conversion || null,
             splits: enhancedSplits,
             groupName,
             payerName,
@@ -100,8 +116,8 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
     );
     
     // Calculate summary statistics based on user's split amounts. Amounts in
-    // different currencies are never added together (there is no FX
-    // conversion), so every total is kept per currency.
+    // different currencies are kept per currency (unless converted into their
+    // group's configured targetCurrency above).
     //   byCurrency: { TWD: { count, totalAmount, totalPaid, totalOwed } }
     //   byCategory: { '飲食-午餐': { TWD: 120, JPY: 1500 } }
     const summary = {

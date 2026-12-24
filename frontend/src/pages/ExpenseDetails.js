@@ -211,6 +211,16 @@ const ExpenseDetails = () => {
             <span className="currency">{expense.currency}</span>
             <span className="amount">{expense.amount.toFixed(2)}</span>
           </div>
+          {expense.conversion && (
+            <div className="expense-conversion-banner">
+              ≈ {expense.conversion.targetCurrency} {expense.conversion.amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+              {' '}
+              <span className="conversion-rate-note">
+                (1 {expense.currency} = {expense.conversion.rate} {expense.conversion.targetCurrency}
+                {expense.conversion.isCustom ? ' • Custom rate' : ` • ${expense.conversion.date} rate`})
+              </span>
+            </div>
+          )}
           
           <div className="expense-meta">
             <div className="meta-item">

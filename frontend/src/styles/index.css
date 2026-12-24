@@ -6896,6 +6896,125 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-weight: 500;
 }
 
+.popup-show-more {
+  width: 100%;
+  background: transparent;
+  border: none;
+  text-align: center;
+  justify-content: center;
+  color: var(--primary-color);
+  font-weight: 500;
+}
+
+.popup-show-more .option-text {
+  color: var(--primary-color);
+  text-align: center;
+}
+
+/* Exchange Rate Override Box */
+.exchange-rate-box {
+  background: var(--background-secondary, #f8fafc);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+}
+
+.exchange-rate-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.exchange-rate-header label {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.exchange-rate-badge {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.exchange-rate-badge.auto {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.exchange-rate-badge.custom {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.exchange-rate-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exchange-rate-prefix,
+.exchange-rate-suffix {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.exchange-rate-input {
+  flex: 1;
+  min-width: 90px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: 6px;
+  font-size: 0.9rem;
+  background: white;
+}
+
+.exchange-rate-reset {
+  background: transparent;
+  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.exchange-rate-reset:hover {
+  background: white;
+  color: var(--text-primary);
+}
+
+.exchange-rate-preview {
+  margin-top: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--primary-color);
+}
+
+.exchange-rate-error {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  color: #b45309;
+}
+
+.expense-conversion-banner {
+  margin-top: 6px;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.expense-conversion-inline {
+  margin-left: 6px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
 /* Category-specific styles */
 .category-option {
   display: flex;

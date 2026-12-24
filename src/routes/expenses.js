@@ -13,8 +13,52 @@ const {
   cleanReceipts,
   getExpenseReceipts,
 } = require('../utils/receiptUtils');
+const {
+  normalizeCurrencyCode,
+  normalizeExchangeRateOverride,
+  safeConvertExpense,
+} = require('../services/exchangeRateService');
 
 const router = express.Router();
+
+const recordGroupUsedCurrency = async (group, currencyCode) => {
+  try {
+    const code = normalizeCurrencyCode(currencyCode);
+    if (!group || !code || typeof group.save !== 'function') return;
+    const existing = Array.isArray(group.usedCurrencies) ? group.usedCurrencies : [];
+    if (!existing.includes(code)) {
+      group.usedCurrencies = [...existing, code];
+      await group.save();
+    }
+  } catch (err) {
+    console.warn('Failed to update group usedCurrencies:', err.message);
+  }
+};
+
+const attachConversions = async (expenses, knownGroup = null) => {
+  const groupCache = new Map();
+  if (knownGroup && knownGroup.id) {
+    groupCache.set(knownGroup.id, knownGroup);
+  }
+
+  return Promise.all(
+    expenses.map(async (expense) => {
+      if (!expense.group) return expense;
+      let group = groupCache.get(expense.group);
+      if (group === undefined) {
+        try {
+          group = await Group.findById(expense.group);
+        } catch {
+          group = null;
+        }
+        groupCache.set(expense.group, group || null);
+      }
+      if (!group || !group.targetCurrency) return expense;
+      const conversion = await safeConvertExpense(expense, group.targetCurrency);
+      return conversion ? { ...expense, conversion } : expense;
+    })
+  );
+};
 
 // For splitType 'itemized': clean the receipt items/adjustments, check every
 // assignee is a group member, and derive the splits from them (the client's
@@ -250,6 +294,7 @@ router.get('/', authMiddleware, async (req, res) => {
     const offset = (pageNum - 1) * limitNum;
     
     let expenses, totalCount;
+    let scopedGroup = null;
     
     if (groupId) {
       // First verify user has access to this group
@@ -257,6 +302,7 @@ router.get('/', authMiddleware, async (req, res) => {
       if (!group) {
         return res.status(404).json({ error: 'Group not found or user not a member' });
       }
+      scopedGroup = group;
       
       // Build filter options
       const filterOptions = {
@@ -289,8 +335,11 @@ router.get('/', authMiddleware, async (req, res) => {
       totalCount = result.totalCount;
     }
     
-    // Populate user names
-    const populatedExpenses = await populateUserNames(expenses);
+    // Populate user names and FX conversions (if group sets targetCurrency)
+    const populatedExpenses = await attachConversions(
+      await populateUserNames(expenses),
+      scopedGroup
+    );
     
     // Calculate pagination info
     const totalPages = Math.ceil(totalCount / limitNum);
@@ -320,6 +369,7 @@ router.post('/', authMiddleware, async (req, res) => {
       description,
       amount,
       currency,
+      exchangeRateOverride,
       category,
       project,
       group,
@@ -337,9 +387,13 @@ router.post('/', authMiddleware, async (req, res) => {
       receipts
     } = req.body;
 
+    const normalizedCurrency = normalizeCurrencyCode(currency) || 'TWD';
+    const normalizedOverride = normalizeExchangeRateOverride(exchangeRateOverride);
+
     // Accept both 'group' and 'groupId' for backward compatibility
     const expenseGroupId = group || groupId;
     let itemized = null;
+    let targetGroup = null;
 
     if (splitType === 'itemized' && !expenseGroupId) {
       return res.status(400).json({ error: 'Itemized splits are only available for group expenses' });
@@ -347,24 +401,25 @@ router.post('/', authMiddleware, async (req, res) => {
 
     // Validate group membership if group expense
     if (expenseGroupId) {
-      const group = await Group.findByUserIdAndGroupId(req.user.id, expenseGroupId);
-      if (!group) {
+      const groupDoc = await Group.findByUserIdAndGroupId(req.user.id, expenseGroupId);
+      if (!groupDoc) {
         return res.status(404).json({ error: 'Group not found or user not a member' });
       }
+      targetGroup = groupDoc;
       
       // Validate that the selected payer(s) are members of the group
       if (paidBy) {
         if (isMultiplePayers && Array.isArray(paidBy)) {
           // Validate multiple payers
           for (const payer of paidBy) {
-            const payerIsMember = group.members.some(member => member.user === payer.userId);
+            const payerIsMember = groupDoc.members.some(member => member.user === payer.userId);
             if (!payerIsMember) {
               return res.status(400).json({ error: `Payer ${payer.userId} is not a member of this group` });
             }
           }
         } else {
           // Validate single payer
-          const payerIsMember = group.members.some(member => member.user === paidBy);
+          const payerIsMember = groupDoc.members.some(member => member.user === paidBy);
           if (!payerIsMember) {
             return res.status(400).json({ error: 'Selected payer is not a member of this group' });
           }
@@ -372,7 +427,7 @@ router.post('/', authMiddleware, async (req, res) => {
       }
 
       if (splitType === 'itemized') {
-        itemized = buildItemizedSplit(group, { items, adjustments, taxRefund, amount, currency });
+        itemized = buildItemizedSplit(groupDoc, { items, adjustments, taxRefund, amount, currency: normalizedCurrency });
       }
     }
 
@@ -407,7 +462,8 @@ router.post('/', authMiddleware, async (req, res) => {
     const expense = await Expense.create({
       description,
       amount,
-      currency,
+      currency: normalizedCurrency,
+      exchangeRateOverride: normalizedOverride,
       category,
       project,
       paidBy: expensePaidBy,
@@ -423,6 +479,10 @@ router.post('/', authMiddleware, async (req, res) => {
       date: date || new Date().toISOString(),
       notes
     });
+
+    if (targetGroup) {
+      await recordGroupUsedCurrency(targetGroup, normalizedCurrency);
+    }
 
     res.status(201).json({
       message: 'Expense created successfully',
@@ -450,8 +510,8 @@ router.get('/:id', authMiddleware, async (req, res) => {
       hasNotes: !!expense.notes
     });
 
-    // Populate user names
-    const populatedExpenses = await populateUserNames([expense]);
+    // Populate user names and conversion
+    const populatedExpenses = await attachConversions(await populateUserNames([expense]));
     
     // Debug: Log the expense data after population
     console.log('Populated expense data:', {
@@ -475,6 +535,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
       description,
       amount,
       currency,
+      exchangeRateOverride,
       category,
       project,
       splits,
@@ -500,30 +561,33 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     console.log('Existing expense notes field:', existingExpense.notes);
 
-    // Only allow the person who paid for the expense to edit it
-    // Temporarily commenting out this restriction to allow any group member to edit expenses
-    /*if (existingExpense.paidBy !== req.user.id) {
-      return res.status(403).json({ error: 'Only the person who paid can edit this expense' });
-    }*/
+    const nextCurrency = currency !== undefined
+      ? (normalizeCurrencyCode(currency) || existingExpense.currency)
+      : existingExpense.currency;
+    const nextOverride = exchangeRateOverride !== undefined
+      ? normalizeExchangeRateOverride(exchangeRateOverride)
+      : existingExpense.exchangeRateOverride || null;
+
+    let targetGroup = null;
+    if (existingExpense.group) {
+      targetGroup = await Group.findByUserIdAndGroupId(req.user.id, existingExpense.group);
+    }
 
     // Validate that the selected payer(s) are members of the group (if paidBy is provided)
-    if (paidBy && existingExpense.group) {
-      const group = await Group.findByUserIdAndGroupId(req.user.id, existingExpense.group);
-      if (group) {
-        if (isMultiplePayers && Array.isArray(paidBy)) {
-          // Validate multiple payers
-          for (const payer of paidBy) {
-            const payerIsMember = group.members.some(member => member.user === payer.userId);
-            if (!payerIsMember) {
-              return res.status(400).json({ error: `Payer ${payer.userId} is not a member of this group` });
-            }
-          }
-        } else {
-          // Validate single payer
-          const payerIsMember = group.members.some(member => member.user === paidBy);
+    if (paidBy && targetGroup) {
+      if (isMultiplePayers && Array.isArray(paidBy)) {
+        // Validate multiple payers
+        for (const payer of paidBy) {
+          const payerIsMember = targetGroup.members.some(member => member.user === payer.userId);
           if (!payerIsMember) {
-            return res.status(400).json({ error: 'Selected payer is not a member of this group' });
+            return res.status(400).json({ error: `Payer ${payer.userId} is not a member of this group` });
           }
+        }
+      } else {
+        // Validate single payer
+        const payerIsMember = targetGroup.members.some(member => member.user === paidBy);
+        if (!payerIsMember) {
+          return res.status(400).json({ error: 'Selected payer is not a member of this group' });
         }
       }
     }
@@ -533,16 +597,15 @@ router.put('/:id', authMiddleware, async (req, res) => {
     const nextSplitType = splitType || existingExpense.splitType;
     let itemized = null;
     if (nextSplitType === 'itemized') {
-      const group = existingExpense.group && await Group.findByUserIdAndGroupId(req.user.id, existingExpense.group);
-      if (!group) {
+      if (!targetGroup) {
         return res.status(400).json({ error: 'Itemized splits are only available for group expenses' });
       }
-      itemized = buildItemizedSplit(group, {
+      itemized = buildItemizedSplit(targetGroup, {
         items: items !== undefined ? items : existingExpense.items,
         adjustments: adjustments !== undefined ? adjustments : existingExpense.adjustments,
         taxRefund: taxRefund !== undefined ? taxRefund : existingExpense.taxRefund,
         amount: amount !== undefined ? parseFloat(amount) : existingExpense.amount,
-        currency: currency || existingExpense.currency
+        currency: nextCurrency
       });
     }
 
@@ -571,7 +634,8 @@ router.put('/:id', authMiddleware, async (req, res) => {
     const updatedExpense = await Expense.update(req.params.id, {
       description: description || existingExpense.description,
       amount: amount !== undefined ? parseFloat(amount) : existingExpense.amount,
-      currency: currency || existingExpense.currency,
+      currency: nextCurrency,
+      exchangeRateOverride: nextOverride,
       category: category || existingExpense.category,
       project: project !== undefined ? project : existingExpense.project,
       paidBy: paidBy || existingExpense.paidBy,
@@ -589,10 +653,17 @@ router.put('/:id', authMiddleware, async (req, res) => {
       updatedAt: new Date().toISOString()
     });
 
+    if (targetGroup) {
+      await recordGroupUsedCurrency(targetGroup, nextCurrency);
+    }
+
     console.log('Updated expense notes field:', updatedExpense.notes);
 
-    // Populate user names
-    const populatedExpenses = await populateUserNames([updatedExpense]);
+    // Populate user names and conversion
+    const populatedExpenses = await attachConversions(
+      await populateUserNames([updatedExpense]),
+      targetGroup
+    );
     
     console.log('Final response notes field:', populatedExpenses[0].notes);
     
