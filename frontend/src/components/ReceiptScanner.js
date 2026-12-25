@@ -31,9 +31,9 @@ const readSavedLanguage = () => {
   }
 };
 
-// Supports capturing photos with the rear camera (one at a time) AND uploading
-// one or more photos from the device photo library / files (no `capture` attr),
-// staging thumbnails before reading all pages together or appending new ones.
+// Supports taking or uploading one or more receipt photos via a single file
+// input (no `capture` attr, so mobile browsers offer both camera & photo library
+// and allow multi-select), staging thumbnails before reading pages together.
 const ReceiptScanner = ({
   groupId,
   expenseId,
@@ -55,7 +55,6 @@ const ReceiptScanner = ({
   const closeLightbox = useCallback(() => setLightbox(null), []);
   const [itemLanguage, setItemLanguage] = useState(readSavedLanguage);
 
-  const cameraInputRef = useRef(null);
   const uploadInputRef = useRef(null);
   const photosRef = useRef(photos);
   photosRef.current = photos;
@@ -378,20 +377,7 @@ const ReceiptScanner = ({
         </label>
       </div>
 
-      {/* Camera input: opens rear camera directly on mobile */}
-      <input
-        ref={cameraInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        onChange={handleFilesSelected}
-        disabled={scanning || atLimit}
-        data-testid="receipt-camera-input"
-        aria-hidden="true"
-        tabIndex={-1}
-        hidden
-      />
-      {/* Library/file input: no capture attribute so mobile can pick from gallery, supports multi-select */}
+      {/* File input without capture attr so mobile offers both camera & photo library, with multi-select */}
       <input
         ref={uploadInputRef}
         type="file"
@@ -410,17 +396,9 @@ const ReceiptScanner = ({
           type="button"
           className={photos.length === 0 ? 'receipt-btn-primary' : 'receipt-btn-secondary'}
           disabled={scanning || atLimit}
-          onClick={() => cameraInputRef.current?.click()}
-        >
-          <i className="fi fi-rr-camera" aria-hidden="true"></i> {photos.length > 0 ? 'Take another' : 'Take photo'}
-        </button>
-        <button
-          type="button"
-          className="receipt-btn-secondary"
-          disabled={scanning || atLimit}
           onClick={() => uploadInputRef.current?.click()}
         >
-          <i className="fi fi-rr-picture" aria-hidden="true"></i> {photos.length > 0 ? 'Add photos' : 'Upload photos'}
+          <i className="fi fi-rr-camera" aria-hidden="true"></i> {photos.length > 0 ? 'Add photos' : 'Upload photos'}
         </button>
         {photos.length > 0 && (
           <span className="receipt-count-hint">
