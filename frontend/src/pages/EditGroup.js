@@ -246,7 +246,7 @@ const EditGroup = () => {
 
   if (loading) {
     return (
-      <div className="container">
+      <div className="edit-group-page">
         <div className="loading">Loading group details...</div>
       </div>
     );
@@ -259,7 +259,7 @@ const EditGroup = () => {
   });
 
   return (
-    <div className="container">
+    <div className="edit-group-page">
       <div className="page-header">
         <h1>Edit Group</h1>
         <button 

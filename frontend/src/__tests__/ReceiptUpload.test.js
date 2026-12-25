@@ -76,22 +76,20 @@ const renderAddExpense = () =>
   );
 
 describe('Mobile upload and multi-receipt support', () => {
-  test('AddExpense separates camera capture from multi-select upload input', async () => {
+  test('AddExpense uses a single multi-select upload input without capture so mobile offers camera and gallery', async () => {
     renderAddExpense();
     await screen.findByText('Have a receipt?');
 
-    const cameraInput = screen.getByTestId('receipt-camera-input');
-    expect(cameraInput).toHaveAttribute('accept', 'image/*');
-    expect(cameraInput).toHaveAttribute('capture', 'environment');
-    expect(cameraInput).not.toHaveAttribute('multiple');
-
+    expect(screen.queryByTestId('receipt-camera-input')).not.toBeInTheDocument();
     const uploadInput = screen.getByTestId('receipt-upload-input');
     expect(uploadInput).toHaveAttribute('accept', 'image/*');
     expect(uploadInput).toHaveAttribute('multiple');
     expect(uploadInput).not.toHaveAttribute('capture');
+    expect(screen.getByRole('button', { name: /Upload photos/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Take photo/i })).not.toBeInTheDocument();
   });
 
-  test('AddExpense stages multiple uploaded + camera photos, allows removal, scans together, and saves all receipts', async () => {
+  test('AddExpense stages multiple uploaded photos, allows removal, scans together, and saves all receipts', async () => {
     api.post.mockImplementation((url) => {
       if (url === '/api/receipts/scan') {
         return Promise.resolve({
@@ -121,7 +119,6 @@ describe('Mobile upload and multi-receipt support', () => {
     await screen.findByText('Have a receipt?');
 
     const uploadInput = screen.getByTestId('receipt-upload-input');
-    const cameraInput = screen.getByTestId('receipt-camera-input');
 
     // Upload 2 photos at once
     fireEvent.change(uploadInput, { target: { files: [makeFile('p1.jpg'), makeFile('p2.jpg')] } });
@@ -129,8 +126,8 @@ describe('Mobile upload and multi-receipt support', () => {
     expect(screen.getByRole('button', { name: /Read 2 receipts/i })).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
 
-    // Add 1 more photo via camera
-    fireEvent.change(cameraInput, { target: { files: [makeFile('p3.jpg')] } });
+    // Add 1 more photo in a second selection
+    fireEvent.change(uploadInput, { target: { files: [makeFile('p3.jpg')] } });
     expect(screen.getByText('3/10')).toBeInTheDocument();
 
     // Remove the middle photo (blob:mock-2)

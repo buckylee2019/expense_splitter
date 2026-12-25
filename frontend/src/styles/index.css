@@ -9011,3 +9011,253 @@ input:checked + .toggle-slider:before {
   font-size: 0.85rem;
   color: #b7791f;
 }
+
+/* ===== Comprehensive RWD Fixes (EditGroup & All Pages) ===== */
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.container {
+  min-width: 0;
+}
+
+/* Guard against any nested .container adding double horizontal/bottom padding */
+.container .container {
+  padding: 0;
+  max-width: 100%;
+}
+
+/* Prevent long <select> options or inputs from pushing CSS grid cards past viewport width */
+.form-group {
+  min-width: 0;
+}
+
+.form-group input,
+.form-group select,
+.form-group textarea {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* Edit Group */
+.edit-group-page {
+  width: 100%;
+  min-width: 0;
+}
+
+.edit-group-container {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.group-details-section,
+.group-members-section {
+  min-width: 0;
+}
+
+.group-details-section .form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* Groups & Create Group */
+.groups-page,
+.create-group,
+.profile-page {
+  width: 100%;
+  min-width: 0;
+}
+
+.create-group {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.create-group .group-form {
+  min-width: 0;
+}
+
+.groups-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+}
+
+.group-card {
+  min-width: 0;
+}
+
+/* Profile */
+.profile-container {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.profile-card,
+.profile-stats,
+.profile-actions,
+.profile-info {
+  min-width: 0;
+}
+
+.profile-email {
+  overflow-wrap: anywhere;
+}
+
+/* Add / Edit Expense shared mobile-optimized styling */
+.edit-expense.mobile-optimized {
+  padding: 16px;
+  max-width: 100%;
+}
+
+.edit-expense.mobile-optimized .expense-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.edit-expense.mobile-optimized .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edit-expense.mobile-optimized .form-group label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.exchange-rate-header,
+.exchange-rate-row {
+  flex-wrap: wrap;
+}
+
+.expense-conversion-banner {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .edit-group-container {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    margin-top: 1.25rem;
+  }
+}
+
+@media (max-width: 768px) {
+  .edit-group-page .page-header,
+  .groups-page .page-header,
+  .edit-expense .page-header {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.75rem;
+    text-align: left;
+  }
+
+  .edit-group-page .page-header h1,
+  .groups-page .page-header h1,
+  .edit-expense .page-header h1 {
+    font-size: 1.5rem;
+    margin: 0;
+  }
+
+  .edit-group-page .page-header .btn,
+  .groups-page .page-header .btn,
+  .edit-expense .page-header .btn {
+    padding: 0.5rem 0.9rem;
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+
+  .group-details-section,
+  .group-members-section {
+    padding: 1rem;
+  }
+
+  .group-details-section .btn[type="submit"] {
+    width: 100%;
+  }
+
+  .member-menu-dropdown {
+    max-width: calc(100vw - 2rem);
+  }
+
+  .groups-grid {
+    margin-top: 1rem;
+  }
+
+  .create-group .group-form {
+    padding: 1rem;
+  }
+
+  .profile-container {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .profile-card,
+  .profile-stats,
+  .profile-actions {
+    padding: 1rem;
+  }
+
+  .stats-grid {
+    gap: 0.5rem;
+  }
+
+  .stat-item {
+    min-width: 0;
+    padding: 0.5rem 0.25rem;
+  }
+
+  .add-expense.mobile-optimized,
+  .edit-expense.mobile-optimized {
+    padding: 0;
+  }
+
+  .add-expense.mobile-optimized .expense-form,
+  .edit-expense.mobile-optimized .expense-form {
+    padding: 1rem;
+  }
+
+  .expense-details-page {
+    padding: 0;
+  }
+
+  .expense-details-page .header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .expense-details-page .header-actions .button {
+    width: auto;
+    min-width: 0;
+    padding: 0.5rem 0.9rem;
+  }
+
+  .expense-details-page .header-actions .button.secondary {
+    margin-right: auto;
+  }
+
+  .expense-main-info,
+  .splits-details {
+    padding: 1rem;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 576px) {
+  .auth-card {
+    margin: 0.5rem 0;
+    padding: 1.25rem;
+    width: 100%;
+  }
+}
+

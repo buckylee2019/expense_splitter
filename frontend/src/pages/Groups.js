@@ -43,14 +43,14 @@ const Groups = () => {
 
   if (loading) {
     return (
-      <div className="container">
+      <div className="groups-page">
         <div className="loading">Loading groups...</div>
       </div>
     );
   }
 
   return (
-    <div className="container">
+    <div className="groups-page">
       <div className="page-header">
         <h1>My Groups</h1>
         <Link to="/groups/create" className="btn btn-primary">

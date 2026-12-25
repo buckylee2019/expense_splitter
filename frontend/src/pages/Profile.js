@@ -150,14 +150,14 @@ const Profile = () => {
 
   if (loading) {
     return (
-      <div className="container">
+      <div className="profile-page">
         <div className="loading">Loading profile...</div>
       </div>
     );
   }
 
   return (
-    <div className="container">
+    <div className="profile-page">
       <div className="profile-container">
         <div className="profile-card card">
           <div className="profile-header">
@@ -210,28 +210,29 @@ const Profile = () => {
             <div className="form-group">
               <label htmlFor="photo">Profile Photo</label>
               <div className="photo-upload-section">
-                <input
-                  type="file"
-                  id="photo"
-                  accept="image/*"
-                  onChange={handlePhotoChange}
-                  className="photo-input"
-                />
-                <label htmlFor="photo" className="photo-upload-btn">
-                  <i className="fi fi-rr-camera"></i>
-                  Choose Photo
-                </label>
-                {(photoPreview || formData.avatar) && (
-                  <button
-                    type="button"
-                    onClick={removePhoto}
-                    className="btn btn-sm btn-danger"
-                    style={{ marginLeft: '10px' }}
-                  >
-                    <i className="fi fi-rr-trash"></i>
-                    Remove
-                  </button>
-                )}
+                <div className="photo-actions">
+                  <input
+                    type="file"
+                    id="photo"
+                    accept="image/*"
+                    onChange={handlePhotoChange}
+                    className="photo-input"
+                  />
+                  <label htmlFor="photo" className="photo-action-btn">
+                    <i className="fi fi-rr-camera"></i>
+                    Choose Photo
+                  </label>
+                  {(photoPreview || formData.avatar) && (
+                    <button
+                      type="button"
+                      onClick={removePhoto}
+                      className="photo-action-btn danger"
+                    >
+                      <i className="fi fi-rr-trash"></i>
+                      Remove
+                    </button>
+                  )}
+                </div>
               </div>
               <small className="form-help">
                 Upload a profile photo (max 2MB). Supported formats: JPG, PNG, GIF
