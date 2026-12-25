@@ -658,8 +658,12 @@ const Reports = () => {
                         <span className="category-amount">
                           {reportCurrencies
                             .filter(currency => amounts[currency])
-                            .map(currency => formatCurrency(amounts[currency], currency))
-                            .join(' · ')}
+                            .map((currency, idx, arr) => (
+                              <span key={currency} className="category-amount-part">
+                                {formatCurrency(amounts[currency], currency)}
+                                {idx < arr.length - 1 ? ' ·' : ''}
+                              </span>
+                            ))}
                         </span>
                       </div>
                     ))}
