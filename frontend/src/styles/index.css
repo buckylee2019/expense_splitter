@@ -6014,15 +6014,19 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 
 /* Detailed Debts Modal */
 .detailed-debts-modal {
-  max-width: 600px;
-  max-height: 80vh;
+  width: 100%;
+  max-width: min(600px, calc(100vw - 24px));
+  max-height: 85vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 
 .detailed-debts-container {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-lg);
+  min-width: 0;
 }
 
 .currency-debt-group {
@@ -6161,39 +6165,55 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   display: flex;
   flex-direction: column;
   gap: var(--spacing);
+  min-width: 0;
 }
 
 .group-debt-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   padding: var(--spacing);
   background: var(--background-secondary);
   border-radius: var(--radius);
   border: 1px solid var(--border-color);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .debt-relationship {
   display: flex;
   align-items: center;
-  gap: var(--spacing);
+  gap: var(--spacing-sm);
   flex: 1;
+  min-width: 0;
 }
 
 .debtor-info, .creditor-info {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
+  min-width: 0;
+  flex: 1;
+}
+
+.debtor-info .user-photo,
+.creditor-info .user-photo {
+  flex-shrink: 0;
 }
 
 .user-details {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .user-name {
   font-weight: 500;
   color: var(--text-primary);
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .user-role {
@@ -6203,18 +6223,22 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 
 .debt-arrow {
   color: var(--primary-color);
-  font-size: 1.2rem;
-  margin: 0 var(--spacing-sm);
+  font-size: 1.15rem;
+  flex-shrink: 0;
+  margin: 0 2px;
 }
 
 .debt-amount-large {
   text-align: right;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .debt-amount-large .amount {
-  font-size: 1.2rem;
-  font-weight: 600;
-  color: var(--error-color);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--danger-color, #e74c3c);
+  font-variant-numeric: tabular-nums;
 }
 
 .debt-explanation {
@@ -6250,6 +6274,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .summary-stats {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--spacing);
 }
 
@@ -6258,6 +6283,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   flex-direction: column;
   text-align: center;
   flex: 1;
+  min-width: 0;
 }
 
 .stat-label {
@@ -6270,6 +6296,43 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-size: 1.1rem;
   font-weight: 600;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .detailed-debts-modal .modal-header,
+  .detailed-debts-modal .modal-body,
+  .detailed-debts-modal .modal-footer {
+    padding: 16px;
+  }
+
+  .detailed-debts-modal .debt-explanation {
+    margin-bottom: 0;
+    padding: 12px;
+  }
+
+  .group-debt-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .debt-relationship {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .debt-amount-large {
+    width: 100%;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+    text-align: right;
+  }
+
+  .debt-amount-large .amount {
+    font-size: 1.1rem;
+  }
 }
 
 /* Expense User Balance Display */
