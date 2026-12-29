@@ -7655,10 +7655,17 @@ input:checked + .toggle-slider:before {
 }
 
 /* New Improved Layout for Weight/Custom Splits */
+.split-config-popup .split-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
 .split-config-popup .member-row-layout {
   display: flex;
-  align-items: flex-start;
-  gap: 16px;
+  align-items: center;
+  gap: 12px;
   width: 100%;
 }
 
@@ -7666,7 +7673,7 @@ input:checked + .toggle-slider:before {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0; /* Allow shrinking */
 }
 
@@ -7674,7 +7681,7 @@ input:checked + .toggle-slider:before {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   width: 100%;
 }
 
@@ -7693,6 +7700,10 @@ input:checked + .toggle-slider:before {
   font-weight: 500;
 }
 
+.split-config-popup .split-item.excluded .weight-shares-info {
+  color: var(--text-muted);
+}
+
 .split-config-popup .amount-display {
   flex-shrink: 0;
   display: flex;
@@ -7702,14 +7713,15 @@ input:checked + .toggle-slider:before {
 }
 
 .split-config-popup .calculated-amount {
-  font-size: 1.1rem;
+  font-size: 1.05rem;
   font-weight: 700;
   color: var(--text-primary);
   background: var(--background-secondary);
-  padding: 8px 12px;
+  padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-light);
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Enhanced Amount Input for Custom Split - Right Aligned */
@@ -7726,14 +7738,17 @@ input:checked + .toggle-slider:before {
 .split-config-popup .amount-input {
   background: white;
   border: none;
-  padding: 8px 12px;
+  padding: 6px 10px;
+  min-height: 36px;
+  height: 36px;
   border-radius: 6px;
   text-align: right;
   font-size: 1rem;
   font-weight: 600;
   color: var(--text-primary);
-  min-width: 80px;
-  width: 80px; /* Fixed width for consistency */
+  min-width: 92px;
+  width: 92px; /* Fixed width for consistency */
+  box-sizing: border-box;
 }
 
 .split-config-popup .amount-input:focus {
@@ -7805,69 +7820,89 @@ input:checked + .toggle-slider:before {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
-  background: rgba(var(--primary-color-rgb), 0.05);
+  background: rgba(var(--primary-color-rgb), 0.06);
   border-radius: 8px;
-  border: 1px solid rgba(var(--primary-color-rgb), 0.1);
+  border: 1px solid rgba(var(--primary-color-rgb), 0.14);
+}
+
+.split-config-popup .split-item.excluded .weight-controls-inline {
+  background: var(--background-secondary);
+  border-color: var(--border-color);
 }
 
 .split-config-popup .weight-label {
   font-size: 0.85rem;
   color: var(--text-secondary);
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .split-config-popup .weight-controls-compact {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .split-config-popup .weight-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
   border-radius: 50%;
   border: 1px solid var(--border-color);
   background: white;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.2s ease;
   font-size: 0.8rem;
   color: var(--text-secondary);
 }
 
-.split-config-popup .weight-btn:hover {
+.split-config-popup .weight-btn:hover:not(:disabled) {
   border-color: var(--primary-color);
   color: var(--primary-color);
   background: rgba(var(--primary-color-rgb), 0.1);
-  transform: scale(1.1);
 }
 
-.split-config-popup .weight-btn:active {
+.split-config-popup .weight-btn:active:not(:disabled) {
   transform: scale(0.95);
 }
 
+.split-config-popup .weight-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .split-config-popup .weight-display-compact {
-  min-width: 50px;
+  width: 64px;
+  min-width: 64px;
+  flex-shrink: 0;
 }
 
 .split-config-popup .weight-input-compact {
   width: 100%;
-  padding: 4px 8px;
+  height: 32px;
+  min-height: 32px;
+  padding: 4px 6px;
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: 6px;
   text-align: center;
-  font-size: 0.9rem;
+  font-size: 0.95rem;
   font-weight: 600;
   background: white;
   color: var(--text-primary);
+  box-sizing: border-box;
 }
 
 .split-config-popup .weight-input-compact:focus {
   outline: none;
   border-color: var(--primary-color);
-  box-shadow: 0 0 0 2px rgba(var(--primary-color-rgb), 0.1);
+  box-shadow: 0 0 0 2px rgba(var(--primary-color-rgb), 0.15);
 }
 
 /* Remove old styles that are no longer needed */
@@ -8001,13 +8036,15 @@ input:checked + .toggle-slider:before {
   }
   
   .split-config-popup .weight-controls-inline {
-    flex-direction: column;
-    align-items: stretch;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
     gap: 8px;
   }
-  
+
   .split-config-popup .weight-controls-compact {
-    justify-content: center;
+    justify-content: flex-end;
   }
   
   .split-config-popup .splits-list {
