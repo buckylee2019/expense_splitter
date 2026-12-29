@@ -14,7 +14,7 @@ import { getExpenseReceipts } from '../utils/imageUtils';
 import { applyReceiptScanResult } from '../utils/receiptMerge';
 import { computeItemizedSplits } from '../utils/itemizedSplit';
 import { netOfRefund, beforeRefund, cleanTaxRefund } from '../utils/taxRefund';
-import { computeEqualSplits, computeWeightedSplits } from '../utils/splitUtils';
+import { computeEqualSplits, computeWeightedSplits, inferWeightsFromSplits } from '../utils/splitUtils';
 import ExchangeRateField from '../components/ExchangeRateField';
 import {
   getGroupedCurrencyOptions,
@@ -132,6 +132,16 @@ const EditExpense = () => {
         setReceiptWarning('');
         setScanning(false);
         
+        // Initialize weights for all group members (uses saved weights when valid,
+        // otherwise infers accurate weights from saved amounts for legacy expenses)
+        const initialWeights = inferWeightsFromSplits(
+          groupRes.data.members,
+          expense.splits,
+          expense.amount,
+          expense.splitType || 'equal'
+        );
+        const initialWeightMap = new Map(initialWeights.map(w => [w.userId, w.weight]));
+
         // Create splits for all group members
         const allMemberSplits = groupRes.data.members.map(member => {
           const existingSplit = expense.splits?.find(split => 
@@ -143,19 +153,8 @@ const EditExpense = () => {
             user: member.user,
             userName: member.userName,
             amount: existingSplit ? existingSplit.amount : 0,
-            weight: existingSplit ? (existingSplit.weight || 1) : 1,
+            weight: initialWeightMap.get(member.user) ?? 0,
             included: existingSplit ? existingSplit.amount > 0 : false
-          };
-        });
-        
-        // Initialize weights for all group members
-        const initialWeights = groupRes.data.members.map(member => {
-          const existingSplit = expense.splits?.find(split => 
-            (split.userId || split.user) === member.user
-          );
-          return {
-            userId: member.user,
-            weight: existingSplit ? (existingSplit.weight || 1) : 1
           };
         });
         
@@ -328,7 +327,13 @@ const EditExpense = () => {
 
     try {
       // Filter out splits with zero amounts
-      const activeSplits = splits.filter(split => split.amount > 0);
+      const weightByUser = new Map(weights.map(w => [w.userId, w.weight]));
+      const activeSplits = splits
+        .filter(split => split.amount > 0)
+        .map(split => formData.splitType === 'weight'
+          ? { ...split, weight: weightByUser.get(split.userId) ?? split.weight ?? 1 }
+          : split
+        );
       
       const expenseData = {
         ...formData,
@@ -592,16 +597,18 @@ const EditExpense = () => {
               <div className="split-info">
                 <div className="split-type-info">
                   <span className="split-type-label">
-                    {formData.splitType === 'equal' ? '⚖️ Equal Split' :
+                    {formData.splitType === 'equal' ? '👥 Equal Split' :
                      formData.splitType === 'weight' ? '⚖️ Weight-based Split' :
                      '✏️ Custom Split'}
                   </span>
                 </div>
                 <div className="split-details-info">
                   <span className="split-count">
-                    {formData.splitType === 'equal' 
+                    {formData.splitType === 'equal'
                       ? `${splits.filter(s => s.included).length} of ${splits.length} members`
-                      : `${splits.length} members`
+                      : formData.splitType === 'weight'
+                        ? `${weights.filter(w => w.weight > 0).length} of ${splits.length} members`
+                        : `${splits.filter(s => s.amount > 0).length} of ${splits.length} members`
                     }
                   </span>
                 </div>

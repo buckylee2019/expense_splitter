@@ -326,7 +326,13 @@ const AddExpense = () => {
 
     try {
       // Filter out splits with zero amounts (unselected members in equal split)
-      const activeSplits = splits.filter(split => split.amount > 0);
+      const weightByUser = new Map(weights.map(w => [w.userId, w.weight]));
+      const activeSplits = splits
+        .filter(split => split.amount > 0)
+        .map(split => formData.splitType === 'weight'
+          ? { ...split, weight: weightByUser.get(split.userId) ?? split.weight ?? 1 }
+          : split
+        );
       
       const expenseData = {
         ...formData,
@@ -588,16 +594,18 @@ const AddExpense = () => {
               <div className="split-info">
                 <div className="split-type-info">
                   <span className="split-type-label">
-                    {formData.splitType === 'equal' ? '⚖️ Equal Split' :
+                    {formData.splitType === 'equal' ? '👥 Equal Split' :
                      formData.splitType === 'weight' ? '⚖️ Weight-based Split' :
                      '✏️ Custom Split'}
                   </span>
                 </div>
                 <div className="split-details-info">
                   <span className="split-count">
-                    {formData.splitType === 'equal' 
+                    {formData.splitType === 'equal'
                       ? `${splits.filter(s => s.included).length} of ${splits.length} members`
-                      : `${splits.length} members`
+                      : formData.splitType === 'weight'
+                        ? `${weights.filter(w => w.weight > 0).length} of ${splits.length} members`
+                        : `${splits.filter(s => s.amount > 0).length} of ${splits.length} members`
                     }
                   </span>
                   <span className="split-total">

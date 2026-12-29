@@ -41,7 +41,7 @@ const SplitConfigPopup = ({
     {
       value: 'equal',
       label: 'Equal',
-      icon: '⚖️',
+      icon: '👥',
       description: 'Split equally among selected members'
     },
     {
@@ -57,6 +57,8 @@ const SplitConfigPopup = ({
       description: 'Manually set each person\'s amount'
     }
   ];
+
+  const totalWeight = weights.reduce((sum, w) => sum + (Number(w.weight) || 0), 0);
 
   return (
     <div className="popup-overlay" onClick={handleBackdropClick}>
@@ -133,11 +135,14 @@ const SplitConfigPopup = ({
           <div className="splits-list">
             {splits.map((split, index) => {
               const member = group.members.find(m => m.user === split.userId);
+              const memberName = member ? member.userName || member.user : `Member ${index + 1}`;
               const weightObj = weights.find(w => w.userId === split.userId);
               const weight = weightObj?.weight !== undefined ? weightObj.weight : 1;
+              const isExcluded = (activeTab === 'equal' && !split.included) || (activeTab === 'weight' && weight <= 0);
+              const pct = totalWeight > 0 ? ((weight / totalWeight) * 100).toFixed(1) : '0.0';
               
               return (
-                <div key={split.userId} className={`split-item ${activeTab === 'equal' && !split.included ? 'excluded' : ''}`}>
+                <div key={split.userId} className={`split-item ${isExcluded ? 'excluded' : ''}`}>
                   {activeTab === 'equal' ? (
                     // Enhanced equal split layout with right-aligned toggle
                     <div className="equal-split-layout">
@@ -146,7 +151,7 @@ const SplitConfigPopup = ({
                           <UserPhoto 
                             user={{ 
                               id: split.userId, 
-                              name: member?.userName || member?.user || `Member ${index + 1}`,
+                              name: memberName,
                               avatarUrl: member?.avatarUrl,
                               avatar: member?.avatar
                             }} 
@@ -155,7 +160,7 @@ const SplitConfigPopup = ({
                         </div>
                         <div className="member-details">
                           <span className="member-name">
-                            {member ? member.userName || member.user : `Member ${index + 1}`}
+                            {memberName}
                           </span>
                           <span className="member-amount">
                             {split.amount.toFixed(2)}
@@ -177,87 +182,89 @@ const SplitConfigPopup = ({
                     </div>
                   ) : (
                     // Enhanced layout for weight and custom splits with profile photo
-                    <div className="member-row-layout">
-                      <div className="member-profile">
-                        <UserPhoto 
-                          user={{ 
-                            id: split.userId, 
-                            name: member?.userName || member?.user || `Member ${index + 1}`,
-                            avatarUrl: member?.avatarUrl,
-                            avatar: member?.avatar
-                          }} 
-                          size="medium"
-                        />
-                      </div>
-                      <div className="member-content">
-                        <div className="member-info-row">
-                          <div className="member-details-compact">
-                            <span className="member-name">
-                              {member ? member.userName || member.user : `Member ${index + 1}`}
-                            </span>
-                            {activeTab === 'weight' && (() => {
-                              const totalWeight = weights.reduce((sum, w) => sum + w.weight, 0);
-                              const pct = totalWeight > 0 ? ((weight / totalWeight) * 100).toFixed(1) : '0.0';
-                              return (
+                    <div className="split-item-body">
+                      <div className="member-row-layout">
+                        <div className="member-profile">
+                          <UserPhoto 
+                            user={{ 
+                              id: split.userId, 
+                              name: memberName,
+                              avatarUrl: member?.avatarUrl,
+                              avatar: member?.avatar
+                            }} 
+                            size="medium"
+                          />
+                        </div>
+                        <div className="member-content">
+                          <div className="member-info-row">
+                            <div className="member-details-compact">
+                              <span className="member-name">
+                                {memberName}
+                              </span>
+                              {activeTab === 'weight' && (
                                 <span className="weight-shares-info">
                                   {weight} share{weight !== 1 ? 's' : ''} ({pct}%)
                                 </span>
-                              );
-                            })()}
-                          </div>
-                          <div className="amount-display">
-                            {activeTab === 'custom' ? (
-                              <div className="amount-input-container">
-                                <input
-                                  type="number"
-                                  value={split.amount}
-                                  onChange={(e) => onSplitChange(split.userId, e.target.value)}
-                                  min="0"
-                                  step="0.01"
-                                  className="amount-input"
-                                  placeholder="0.00"
-                                />
-                              </div>
-                            ) : (
-                              <span className="calculated-amount">
-                                {split.amount.toFixed(2)}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        
-                        {activeTab === 'weight' && (
-                          <div className="weight-controls-inline">
-                            <span className="weight-label">Adjust shares:</span>
-                            <div className="weight-controls-compact">
-                              <button
-                                type="button"
-                                className="weight-btn weight-decrease"
-                                onClick={() => onWeightChange(split.userId, Math.max(0, weight - 0.5))}
-                              >
-                                <i className="fi fi-rr-minus"></i>
-                              </button>
-                              <div className="weight-display-compact">
-                                <input
-                                  type="number"
-                                  value={weight}
-                                  onChange={(e) => onWeightChange(split.userId, parseFloat(e.target.value) || 0)}
-                                  min="0"
-                                  step="0.5"
-                                  className="weight-input-compact"
-                                />
-                              </div>
-                              <button
-                                type="button"
-                                className="weight-btn weight-increase"
-                                onClick={() => onWeightChange(split.userId, weight + 0.5)}
-                              >
-                                <i className="fi fi-rr-plus"></i>
-                              </button>
+                              )}
+                            </div>
+                            <div className="amount-display">
+                              {activeTab === 'custom' ? (
+                                <div className="amount-input-container">
+                                  <input
+                                    type="number"
+                                    value={split.amount}
+                                    onChange={(e) => onSplitChange(split.userId, e.target.value)}
+                                    min="0"
+                                    step="0.01"
+                                    className="amount-input"
+                                    placeholder="0.00"
+                                  />
+                                </div>
+                              ) : (
+                                <span className="calculated-amount">
+                                  {split.amount.toFixed(2)}
+                                </span>
+                              )}
                             </div>
                           </div>
-                        )}
+                        </div>
                       </div>
+
+                      {activeTab === 'weight' && (
+                        <div className="weight-controls-inline">
+                          <span className="weight-label">Adjust shares</span>
+                          <div className="weight-controls-compact">
+                            <button
+                              type="button"
+                              className="weight-btn weight-decrease"
+                              disabled={weight <= 0}
+                              aria-label={`Decrease shares for ${memberName}`}
+                              onClick={() => onWeightChange(split.userId, Math.max(0, weight - 0.5))}
+                            >
+                              <i className="fi fi-rr-minus"></i>
+                            </button>
+                            <div className="weight-display-compact">
+                              <input
+                                type="number"
+                                value={weight}
+                                aria-label={`Shares for ${memberName}`}
+                                onChange={(e) => onWeightChange(split.userId, parseFloat(e.target.value) || 0)}
+                                min="0"
+                                step="0.5"
+                                className="weight-input-compact"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              className="weight-btn weight-increase"
+                              aria-label={`Increase shares for ${memberName}`}
+                              onClick={() => onWeightChange(split.userId, weight + 0.5)}
+                            >
+                              <i className="fi fi-rr-plus"></i>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

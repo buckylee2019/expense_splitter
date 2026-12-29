@@ -1,6 +1,7 @@
 /* Splitwise-inspired Theme Variables */
 :root {
   --primary-color: #1cc29f;
+  --primary-color-rgb: 28, 194, 159;
   --primary-hover: #17a085;
   --primary-light: #e0f7f3;
   --secondary-color: #ff6b35;
