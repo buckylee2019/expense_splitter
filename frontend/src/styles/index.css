@@ -5994,7 +5994,9 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   cursor: pointer;
+  text-decoration: none;
   transition: all 0.2s ease;
   backdrop-filter: blur(10px);
   align-self: flex-start;
@@ -6150,6 +6152,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 /* Balance controls spacing */
 .balance-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-sm);
 }
 

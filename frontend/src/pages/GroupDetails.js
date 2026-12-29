@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api from '../services/api';
 import CategoryBadge from '../components/CategoryBadge';
-import AddMember from '../components/AddMember';
 import SettlementModal from '../components/SettlementModal';
 import UserPhoto from '../components/UserPhoto';
 import { getCurrencySymbol } from '../data/currencies';
@@ -22,8 +21,6 @@ const GroupDetails = () => {
   const [error, setError] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
   const [lastRefresh, setLastRefresh] = useState(null);
-  const [showAddMember, setShowAddMember] = useState(false);
-  const [showGroupSettings, setShowGroupSettings] = useState(false);
   const [showDetailedDebts, setShowDetailedDebts] = useState(false);
   const [groupDebts, setGroupDebts] = useState([]);
   const [sortOrder, setSortOrder] = useState('newest'); // 'newest', 'oldest'
@@ -337,31 +334,6 @@ const GroupDetails = () => {
     }
   };
 
-  // Add manual refresh function
-  // Check if current user is admin of the group
-  // Keep the modal open so several people can be added in a row. The response
-  // already has the populated member list, and a new member has no expenses
-  // yet, so there's nothing else to refetch.
-  const handleMemberAdded = (updatedGroup) => {
-    setGroup(updatedGroup);
-  };
-
-  const handleRemoveMember = async (memberUserId) => {
-    if (!window.confirm('Are you sure you want to remove this member from the group?')) {
-      return;
-    }
-
-    try {
-      // Use the correct API endpoint: DELETE /api/groups/:id/members/:memberId
-      await api.delete(`/api/groups/${groupId}/members/${memberUserId}`);
-      // Refresh group data
-      fetchGroupData();
-    } catch (err) {
-      console.error('Error removing member:', err);
-      alert('Failed to remove member: ' + (err.response?.data?.error || err.message));
-    }
-  };
-
   // Sort expenses by date
   const sortExpenses = (expensesList, order) => {
     return [...expensesList].sort((a, b) => {
@@ -517,13 +489,15 @@ const GroupDetails = () => {
               </div>
               
               {isGroupAdmin() && (
-                <button 
-                  onClick={() => setShowGroupSettings(true)}
+                <Link
+                  to={`/groups/${groupId}/edit`}
+                  state={{ from: `/groups/${groupId}` }}
                   className="settings-btn-banner"
-                  title="Group settings"
+                  title="Edit Group"
+                  aria-label="Edit Group"
                 >
                   <i className="fi fi-rr-settings"></i>
-                </button>
+                </Link>
               )}
             </div>
           </div>
@@ -696,6 +670,16 @@ const GroupDetails = () => {
                 </div>
               </div>
               <div className="balance-controls">
+                <button
+                  onClick={() => setUseOptimized(prev => !prev)}
+                  className={`button ${useOptimized ? 'primary' : 'secondary'} small`}
+                  title={useOptimized ? 'Using optimized transfers (minimizes number of transactions)' : 'Using direct transfers (shows direct transfers between each pair of people)'}
+                >
+                  {useOptimized
+                    ? <><i className="fi fi-rr-target"></i>&nbsp;Optimized</>
+                    : <><i className="fi fi-rr-chart-pie"></i>&nbsp;Direct</>
+                  }
+                </button>
                 <button 
                   onClick={handleShowDetailedDebts}
                   className="button secondary small"
@@ -1065,146 +1049,6 @@ const GroupDetails = () => {
           </div>
         )}
       </div>
-
-      {/* Group Settings Modal */}
-      {showGroupSettings && (
-        <div className="modal-overlay">
-          <div className="modal-content group-settings-modal">
-            <div className="modal-header">
-              <h3><i className="fi fi-rr-settings"></i> Group Settings</h3>
-              <button 
-                onClick={() => setShowGroupSettings(false)}
-                className="close-btn"
-                title="Close"
-              >
-                <i className="fi fi-rr-cross"></i>
-              </button>
-            </div>
-            
-            <div className="modal-body">
-              {/* Edit Group Link */}
-              <div className="settings-section">
-                <h4><i className="fi fi-rr-edit"></i> Edit Group</h4>
-                <p>Change group name, description, and photo</p>
-                <Link 
-                  to={`/groups/${groupId}/edit`}
-                  className="btn btn-primary"
-                  onClick={() => setShowGroupSettings(false)}
-                >
-                  <i className="fi fi-rr-edit"></i>&nbsp;Edit
-                </Link>
-              </div>
-
-              {/* Add Member Section */}
-              <div className="settings-section">
-                <h4><i className="fi fi-rr-user-add"></i> Add Member</h4>
-                <p>Invite new members to join this group</p>
-                <button 
-                  onClick={() => {
-                    setShowGroupSettings(false);
-                    setShowAddMember(true);
-                  }}
-                  className="btn btn-primary"
-                >
-                  <i className="fi fi-rr-plus"></i>&nbsp;Add
-                </button>
-              </div>
-
-              {/* Remove Member Section */}
-              <div className="settings-section">
-                <h4><i className="fi fi-rr-users"></i> Members</h4>
-                <p>{isGroupAdmin() ? 'Remove members from this group' : 'Only group admins can remove members'}</p>
-                <ul className="add-member-options group-member-options">
-                  {group.members.map(member => {
-                    const isCurrentUser = member.user === currentUser?.id;
-                    const isAdmin = member.role === 'admin';
-                    const canRemove = isGroupAdmin() && !isCurrentUser && group.members.length > 1;
-                    const memberName = member.userName || member.user;
-                    
-                    return (
-                      <li key={member.user} className="add-member-option">
-                        <UserPhoto user={{ ...member, name: memberName }} />
-                        <div className="add-member-option-info">
-                          <span className="add-member-option-name">
-                            {memberName}
-                            {isCurrentUser && <span className="you-indicator"> (You)</span>}
-                            {isAdmin && <span className="group-member-admin">👑 Admin</span>}
-                          </span>
-                          {member.email && <span className="add-member-option-meta">{member.email}</span>}
-                        </div>
-                        {canRemove && (
-                          <button 
-                            onClick={() => handleRemoveMember(member.user)}
-                            className="btn btn-small btn-danger"
-                            title={`Remove ${memberName}`}
-                            aria-label={`Remove ${memberName}`}
-                          >
-                            <i className="fi fi-rr-trash"></i>
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-
-              {/* Expense Splitting Settings */}
-              <div className="settings-section">
-                <h4><i className="fi fi-rr-target"></i> Debt Optimization</h4>
-                <p>Configure how balances are calculated and displayed</p>
-                <div className="splitting-options">
-                  <label className="setting-option">
-                    <input 
-                      type="radio" 
-                      name="debtOptimization" 
-                      value="optimized"
-                      checked={useOptimized}
-                      onChange={() => setUseOptimized(true)}
-                    />
-                    <span>Optimized Transfers</span>
-                    <small>Minimize the number of transactions needed to settle all debts</small>
-                  </label>
-                  <label className="setting-option">
-                    <input 
-                      type="radio" 
-                      name="debtOptimization" 
-                      value="direct"
-                      checked={!useOptimized}
-                      onChange={() => setUseOptimized(false)}
-                    />
-                    <span>Direct Transfers</span>
-                    <small>Show direct transfers between each pair of people</small>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <div className="modal-footer">
-              <button 
-                onClick={() => setShowGroupSettings(false)}
-                className="btn btn-secondary"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Add Member Modal */}
-      {showAddMember && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <AddMember 
-              groupId={groupId}
-              existingMemberIds={group.members.map(m => m.user)}
-              onMemberAdded={handleMemberAdded}
-              onCancel={() => setShowAddMember(false)}
-              autoFocus
-            />
-          </div>
-        </div>
-      )}
 
       {showSettlementModal && selectedBalance && (
         <SettlementModal
