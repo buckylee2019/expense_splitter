@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import ImageCropper from '../components/ImageCropper';
 import AddMember from '../components/AddMember';
@@ -9,6 +9,9 @@ import { getGroupedCurrencyOptions } from '../data/currencies';
 const EditGroup = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo = location.state?.from || '/groups';
+  const backLabel = location.state?.from ? '← Back to Group' : '← Back to Groups';
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -200,7 +203,7 @@ const EditGroup = () => {
         await api.delete(`/api/groups/${id}/photo`);
       }
 
-      navigate('/groups');
+      navigate(returnTo);
     } catch (error) {
       console.error('Error updating group:', error);
       setError(error.response?.data?.error || 'Failed to update group');
@@ -263,10 +266,10 @@ const EditGroup = () => {
       <div className="page-header">
         <h1>Edit Group</h1>
         <button 
-          onClick={() => navigate('/groups')} 
+          onClick={() => navigate(returnTo)} 
           className="btn btn-secondary"
         >
-          ← Back to Groups
+          {backLabel}
         </button>
       </div>
 
@@ -403,15 +406,18 @@ const EditGroup = () => {
             {group.members?.map(member => {
               const memberId = member.user || member.id;
               const memberName = member.userName || member.name || member.email || 'Unknown User';
+              const isCurrentUser = !!currentUser && memberId === currentUser.id;
+              const canRemove = !isCurrentUser && (group.members?.length || 0) > 1;
               return (
                 <li key={memberId} className="add-member-option">
                   <UserPhoto user={{ ...member, name: memberName }} />
                   <div className="add-member-option-info">
                     <span className="add-member-option-name">
                       {memberName}
+                      {isCurrentUser && <span className="you-indicator"> (You)</span>}
                       {member.role === 'admin' && <span className="group-member-admin">👑 Admin</span>}
                     </span>
-                    <span className="add-member-option-meta">{member.email || 'No email'}</span>
+                    {member.email && <span className="add-member-option-meta">{member.email}</span>}
                   </div>
                   {isCurrentUserAdmin && (
                     <div className="member-menu">
@@ -437,15 +443,17 @@ const EditGroup = () => {
                             <i className="fi fi-rr-crown"></i>
                             {member.role === 'admin' ? 'Remove admin' : 'Make admin'}
                           </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="danger"
-                            onClick={() => handleRemoveMember(memberId, memberName)}
-                          >
-                            <i className="fi fi-rr-trash"></i>
-                            Remove from group
-                          </button>
+                          {canRemove && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="danger"
+                              onClick={() => handleRemoveMember(memberId, memberName)}
+                            >
+                              <i className="fi fi-rr-trash"></i>
+                              Remove from group
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
