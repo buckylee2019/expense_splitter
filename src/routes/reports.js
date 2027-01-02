@@ -11,25 +11,58 @@ const { safeConvertExpense } = require('../services/exchangeRateService');
 router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
   try {
     const { year, month } = req.params;
+    const { groupId, scope } = req.query;
     const userId = req.user.id;
     
     // Create date range for the month
     const startDate = new Date(year, month - 1, 1);
     const endDate = new Date(year, month, 0, 23, 59, 59, 999);
     
-    console.log(`Fetching monthly report for user ${userId}, ${year}/${month}`);
+    console.log(`Fetching monthly report for user ${userId}, ${year}/${month}${groupId ? `, group=${groupId}, scope=${scope || 'user'}` : ''}`);
     console.log(`Date range: ${startDate.toISOString()} to ${endDate.toISOString()}`);
+
+    let targetGroup = null;
+    let allExpenses;
+    if (groupId) {
+      targetGroup = await Group.findByUserIdAndGroupId(userId, groupId);
+      if (!targetGroup) {
+        return res.status(404).json({ error: 'Group not found' });
+      }
+      allExpenses = scope === 'group'
+        ? await Expense.findByGroupId(groupId)
+        : await Expense.findByUserIdInGroup(userId, groupId);
+    } else {
+      // Get all expenses for the user in the specified month
+      allExpenses = await Expense.findByUserId(userId);
+    }
     
-    // Get all expenses for the user in the specified month
-    const allExpenses = await Expense.findByUserId(userId);
-    
-    // Filter expenses by date (include all expenses user is involved in)
+    // Filter expenses by date
     const monthlyExpenses = allExpenses.filter(expense => {
       const expenseDate = new Date(expense.date);
       return expenseDate >= startDate && expenseDate <= endDate;
     });
     
     console.log(`Found ${monthlyExpenses.length} expenses for the month`);
+
+    const groupCache = new Map();
+    if (targetGroup) {
+      groupCache.set(targetGroup.id, targetGroup);
+    }
+    const userCache = new Map();
+    const getCachedGroup = async (id) => {
+      if (!id) return null;
+      if (groupCache.has(id)) return groupCache.get(id);
+      const g = await Group.findById(id);
+      groupCache.set(id, g || null);
+      return g || null;
+    };
+    const getCachedUser = async (id) => {
+      if (!id) return null;
+      if (userCache.has(id)) return userCache.get(id);
+      const u = await User.findById(id);
+      userCache.set(id, u || null);
+      return u || null;
+    };
     
     // Get user details for each expense
     const expensesWithDetails = await Promise.all(
@@ -39,7 +72,7 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
           let groupName = '';
           let groupTargetCurrency = null;
           if (expense.group) {
-            const group = await Group.findById(expense.group);
+            const group = await getCachedGroup(expense.group);
             groupName = group ? group.name : '';
             groupTargetCurrency = group?.targetCurrency || null;
           }
@@ -60,7 +93,7 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
             const userPayer = effectivePaidBy.find(p => p.userId === userId);
             userPaidAmount = userPayer ? (Number(userPayer.amount) || 0) : 0;
           } else if (effectivePaidBy) {
-            const payer = await User.findById(effectivePaidBy);
+            const payer = await getCachedUser(effectivePaidBy);
             payerName = payer ? (payer.name || payer.email) : '';
             if (effectivePaidBy === userId) {
               userPaidAmount = effectiveAmount;
@@ -78,7 +111,7 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
             effectiveSplits.map(async (split) => {
               const splitUserId = split.user || split.userId;
               if (splitUserId) {
-                const user = await User.findById(splitUserId);
+                const user = await getCachedUser(splitUserId);
                 return {
                   ...split,
                   userName: user ? (user.name || user.email) : 'Unknown User'
@@ -141,10 +174,12 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
         totals.totalPaid += expense.userPaidAmount !== undefined ? expense.userPaidAmount : expense.amount; // What user paid
       }
 
-      if (!summary.byCategory[category]) {
-        summary.byCategory[category] = {};
+      if (amount > 0) {
+        if (!summary.byCategory[category]) {
+          summary.byCategory[category] = {};
+        }
+        summary.byCategory[category][currency] = (summary.byCategory[category][currency] || 0) + amount;
       }
-      summary.byCategory[category][currency] = (summary.byCategory[category][currency] || 0) + amount;
     });
 
     // Net amount owed: AMOUNT PAID - TOTAL AMOUNT
@@ -156,6 +191,8 @@ router.get('/monthly/:year/:month', authMiddleware, async (req, res) => {
     res.json({
       year: parseInt(year),
       month: parseInt(month),
+      groupId: targetGroup ? targetGroup.id : null,
+      groupName: targetGroup ? targetGroup.name : null,
       expenses: expensesWithDetails,
       summary
     });
@@ -403,7 +440,9 @@ router.get('/group-matrix/:year/:month', authMiddleware, async (req, res) => {
     const startDate = new Date(year, month - 1, 1);
     const endDate = new Date(year, month, 0, 23, 59, 59, 999);
     
-    // Get expenses for the specific group
+    // Get group and expenses for the specific group
+    const group = await Group.findById(groupId);
+    const groupTargetCurrency = group?.targetCurrency || null;
     const expenses = await Expense.findByGroupId(groupId);
     
     // Filter by date
@@ -411,15 +450,32 @@ router.get('/group-matrix/:year/:month', authMiddleware, async (req, res) => {
       const expenseDate = new Date(expense.date);
       return expenseDate >= startDate && expenseDate <= endDate;
     });
+
+    const userCache = new Map();
+    const getCachedUser = async (id) => {
+      if (!id) return null;
+      if (userCache.has(id)) return userCache.get(id);
+      const u = await User.findById(id);
+      userCache.set(id, u || null);
+      return u || null;
+    };
     
-    // Enhance splits with user names
+    // Apply group targetCurrency conversion (if configured) and enhance splits with user names
     const expensesWithUserNames = await Promise.all(
       monthlyExpenses.map(async (expense) => {
+        const conversion = groupTargetCurrency
+          ? await safeConvertExpense(expense, groupTargetCurrency)
+          : null;
+        const effectiveCurrency = conversion ? conversion.targetCurrency : (expense.currency || 'TWD');
+        const effectiveAmount = conversion ? conversion.amount : expense.amount;
+        const effectivePaidBy = conversion ? conversion.paidBy : expense.paidBy;
+        const effectiveSplits = conversion ? conversion.splits : (expense.splits || []);
+
         const enhancedSplits = await Promise.all(
-          expense.splits.map(async (split) => {
+          effectiveSplits.map(async (split) => {
             const splitUserId = split.user || split.userId;
             if (splitUserId) {
-              const user = await User.findById(splitUserId);
+              const user = await getCachedUser(splitUserId);
               return {
                 ...split,
                 userName: user ? (user.name || user.email) : 'Unknown User'
@@ -431,6 +487,12 @@ router.get('/group-matrix/:year/:month', authMiddleware, async (req, res) => {
         
         return {
           ...expense,
+          originalCurrency: expense.currency || 'TWD',
+          originalAmount: expense.amount,
+          currency: effectiveCurrency,
+          amount: effectiveAmount,
+          paidBy: effectivePaidBy,
+          conversion: conversion || null,
           splits: enhancedSplits
         };
       })
