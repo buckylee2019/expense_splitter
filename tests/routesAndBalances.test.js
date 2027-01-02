@@ -185,4 +185,49 @@ describe('Reports GET /api/reports/monthly with multi-payer expense', () => {
     expect(res.body.summary.byCurrency.TWD.totalPaid).toBe(300);
     expect(res.body.summary.byCurrency.TWD.totalOwed).toBe(50);
   });
+
+  test('filters monthly report to a specific group when groupId & scope=group are passed', async () => {
+    const now = new Date();
+    Group.findByUserIdAndGroupId.mockResolvedValue({ id: 'g1', name: '奧匈捷之旅' });
+    Expense.findByGroupId.mockResolvedValue([
+      {
+        id: 'e-g1',
+        description: 'Vienna Coffee',
+        amount: 400,
+        currency: 'TWD',
+        category: '飲食 - 咖啡',
+        group: 'g1',
+        paidBy: 'u2',
+        splits: [
+          { userId: 'u2', amount: 200 },
+          { userId: 'u3', amount: 200 },
+        ],
+        date: now.toISOString(),
+      },
+    ]);
+
+    const res = await request(app).get(
+      `/api/reports/monthly/${now.getFullYear()}/${now.getMonth() + 1}?groupId=g1&scope=group`
+    );
+
+    expect(res.status).toBe(200);
+    expect(Expense.findByGroupId).toHaveBeenCalledWith('g1');
+    expect(res.body.groupId).toBe('g1');
+    expect(res.body.groupName).toBe('奧匈捷之旅');
+    expect(res.body.expenses).toHaveLength(1);
+    expect(res.body.expenses[0].id).toBe('e-g1');
+    // User u1 wasn't in this split, so byCategory stays clean with no empty zero-amount rows
+    expect(res.body.summary.byCategory).toEqual({});
+  });
+
+  test('returns 404 when requesting monthly report for a group the user is not in', async () => {
+    const now = new Date();
+    Group.findByUserIdAndGroupId.mockResolvedValue(null);
+
+    const res = await request(app).get(
+      `/api/reports/monthly/${now.getFullYear()}/${now.getMonth() + 1}?groupId=other-group&scope=group`
+    );
+
+    expect(res.status).toBe(404);
+  });
 });

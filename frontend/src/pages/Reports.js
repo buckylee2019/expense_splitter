@@ -42,12 +42,21 @@ const Reports = () => {
     { value: 12, label: '12月 December' }
   ];
 
+  const activeGroupId = exportType !== 'personal' ? selectedGroupId : '';
+  const activeGroupName = activeGroupId
+    ? (groups.find(g => g.id === activeGroupId)?.name || reportData?.groupName || '')
+    : '';
+
   useEffect(() => {
     fetchCurrentUser();
+  }, []);
+
+  useEffect(() => {
     fetchReport();
     setChartCurrency(null);
     setChartCategory({ main: null, sub: null });
-  }, [selectedYear, selectedMonth]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedYear, selectedMonth, activeGroupId, exportType]);
 
   const fetchCurrentUser = async () => {
     try {
@@ -68,8 +77,18 @@ const Reports = () => {
     try {
       setLoading(true);
       setError('');
-      
-      const response = await api.get(`/api/reports/monthly/${selectedYear}/${selectedMonth}`);
+
+      const params = new URLSearchParams();
+      if (activeGroupId) {
+        params.set('groupId', activeGroupId);
+        if (exportType === 'all-members') {
+          params.set('scope', 'group');
+        }
+      }
+      const query = params.toString();
+      const response = await api.get(
+        `/api/reports/monthly/${selectedYear}/${selectedMonth}${query ? `?${query}` : ''}`
+      );
       setReportData(response.data);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to fetch report');
@@ -129,6 +148,14 @@ const Reports = () => {
     }
   };
 
+  const escapeCsvCell = (value) => {
+    const str = String(value ?? '');
+    if (/[",\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
   const exportAdminMatrixCSV = async () => {
     try {
       setExporting(true);
@@ -137,53 +164,52 @@ const Reports = () => {
       const response = await api.get(`/api/reports/group-matrix/${selectedYear}/${selectedMonth}?groupId=${selectedGroupId}`);
       const groupExpenses = response.data;
       
-      // Build matrix data
+      // Build matrix data keyed per expense so duplicate descriptions never overwrite each other
       const allUsers = new Map();
-      const expenseMatrix = {};
-
-      groupExpenses.forEach(expense => {
-        expense.splits?.forEach(split => {
-          const userId = split.user || split.userId;
-          if (userId && split.userName) {
-            allUsers.set(userId, split.userName);
-          }
-        });
-        expenseMatrix[expense.description] = {};
-      });
-
-      const users = Array.from(allUsers.entries()).map(([id, name]) => ({ id, name }));
-
-      groupExpenses.forEach(expense => {
+      const expenseRows = groupExpenses.map(expense => {
+        const userAmounts = {};
         expense.splits?.forEach(split => {
           const userId = split.user || split.userId;
           if (userId) {
-            expenseMatrix[expense.description][userId] = split.amount || 0;
+            if (split.userName) {
+              allUsers.set(userId, split.userName);
+            }
+            userAmounts[userId] = (userAmounts[userId] || 0) + (Number(split.amount) || 0);
           }
         });
+        return {
+          id: expense.id,
+          description: expense.description || '',
+          userAmounts
+        };
       });
+
+      const users = Array.from(allUsers.entries()).map(([id, name]) => ({ id, name }));
 
       // Create CSV content
       const csvRows = [];
       
       // Header row
-      const headerRow = ['', ...users.map(user => user.name)];
+      const headerRow = ['', ...users.map(user => escapeCsvCell(user.name))];
       csvRows.push(headerRow.join(','));
       
       // Data rows
-      Object.entries(expenseMatrix).forEach(([expenseName, userAmounts]) => {
-        const row = [expenseName, ...users.map(user => userAmounts[user.id] || 0)];
+      expenseRows.forEach(({ description, userAmounts }) => {
+        const row = [escapeCsvCell(description), ...users.map(user => userAmounts[user.id] || 0)];
         csvRows.push(row.join(','));
       });
       
       // Calculate total paid by each user and add as negative row
       const totalPaidByUser = {};
       groupExpenses.forEach(expense => {
-        const paidBy = expense.paidBy;
-        if (paidBy) {
-          if (!totalPaidByUser[paidBy]) {
-            totalPaidByUser[paidBy] = 0;
-          }
-          totalPaidByUser[paidBy] += expense.amount || 0;
+        if (expense.isMultiplePayers && Array.isArray(expense.paidBy)) {
+          expense.paidBy.forEach(payer => {
+            if (payer.userId) {
+              totalPaidByUser[payer.userId] = (totalPaidByUser[payer.userId] || 0) + (Number(payer.amount) || 0);
+            }
+          });
+        } else if (expense.paidBy) {
+          totalPaidByUser[expense.paidBy] = (totalPaidByUser[expense.paidBy] || 0) + (Number(expense.amount) || 0);
         }
       });
       
@@ -366,8 +392,10 @@ const Reports = () => {
     : [];
   const primaryCurrency = reportCurrencies[0];
 
-  // Expenses matching the pie chart selection (currency, then category)
-  const allExpenses = reportData ? reportData.expenses : [];
+  // Expenses matching the active group (defensive) and pie chart selection (currency, then category)
+  const allExpenses = (reportData ? reportData.expenses : []).filter(expense => (
+    !activeGroupId || expense.group === activeGroupId
+  ));
   const expenseCurrencies = getExpenseCurrencies(allExpenses);
   const activeCurrency = expenseCurrencies.includes(chartCurrency) ? chartCurrency : expenseCurrencies[0];
   const filteredExpenses = allExpenses.filter(expense => {
@@ -405,34 +433,28 @@ const Reports = () => {
   const renderMatrixView = () => {
     if (!reportData || !filteredExpenses.length) return null;
 
-    // Get all unique users from all expenses
+    // Collect unique users and preserve one row per expense (even with duplicate descriptions)
     const allUsers = new Map();
-    const expenseMatrix = {};
-
-    filteredExpenses.forEach(expense => {
-      expense.splits?.forEach(split => {
-        const userId = split.user || split.userId;
-        if (userId && split.userName) {
-          allUsers.set(userId, split.userName);
-        }
-      });
-      
-      // Initialize expense row
-      expenseMatrix[expense.description] = {};
-    });
-
-    // Convert map to array
-    const users = Array.from(allUsers.entries()).map(([id, name]) => ({ id, name }));
-
-    // Fill the matrix
-    filteredExpenses.forEach(expense => {
+    const sortedExpenses = [...filteredExpenses].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const expenseRows = sortedExpenses.map((expense, idx) => {
+      const userAmounts = {};
       expense.splits?.forEach(split => {
         const userId = split.user || split.userId;
         if (userId) {
-          expenseMatrix[expense.description][userId] = split.amount || 0;
+          if (split.userName) {
+            allUsers.set(userId, split.userName);
+          }
+          userAmounts[userId] = (userAmounts[userId] || 0) + (Number(split.amount) || 0);
         }
       });
+      return {
+        key: expense.id || `${expense.description}-${idx}`,
+        description: expense.description,
+        userAmounts
+      };
     });
+
+    const users = Array.from(allUsers.entries()).map(([id, name]) => ({ id, name }));
 
     return (
       <div className="matrix-view">
@@ -449,14 +471,17 @@ const Reports = () => {
               </tr>
             </thead>
             <tbody>
-              {Object.entries(expenseMatrix).map(([expenseName, userAmounts]) => (
-                <tr key={expenseName}>
-                  <td className="expense-name">{expenseName}</td>
-                  {users.map(user => (
-                    <td key={user.id} className="amount-cell">
-                      {userAmounts[user.id] || 0}
-                    </td>
-                  ))}
+              {expenseRows.map(({ key, description, userAmounts }) => (
+                <tr key={key}>
+                  <td className="expense-name">{description}</td>
+                  {users.map(user => {
+                    const amt = userAmounts[user.id] || 0;
+                    return (
+                      <td key={user.id} className="amount-cell">
+                        {amt ? Number(amt).toFixed(2) : 0}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -574,7 +599,7 @@ const Reports = () => {
       {reportData && (
         <>
           <div className="report-summary card">
-            <h2>📈 Summary for {selectedYear}/{selectedMonth}</h2>
+            <h2>📈 Summary for {selectedYear}/{selectedMonth}{activeGroupName ? ` · ${activeGroupName}` : ''}</h2>
             
             <div className="summary-stats">
               <div className="stat-item">
@@ -628,8 +653,8 @@ const Reports = () => {
             <div className="chart-section">
               <h2>Category Distribution</h2>
               <CategoryPieChart
-                expenses={reportData.expenses}
-                title={`Expenses by Category - ${selectedYear}/${selectedMonth}`}
+                expenses={allExpenses}
+                title={`Expenses by Category - ${selectedYear}/${selectedMonth}${activeGroupName ? ` (${activeGroupName})` : ''}`}
                 currency={activeCurrency}
                 onCurrencyChange={handleChartCurrencyChange}
                 mainCategory={chartCategory.main}
@@ -694,9 +719,9 @@ const Reports = () => {
           {/* Expense List */}
           <div className="expense-list-section card">
             <h2>
-              📋 Expense Details ({isFiltered
-                ? `${filteredExpenses.length} of ${reportData.expenses.length}`
-                : reportData.expenses.length} items)
+              📋 Expense Details{activeGroupName ? ` — ${activeGroupName}` : ''} ({isFiltered
+                ? `${filteredExpenses.length} of ${allExpenses.length}`
+                : allExpenses.length} items)
             </h2>
 
             {isFiltered && (
@@ -717,14 +742,14 @@ const Reports = () => {
               </div>
             )}
 
-            {reportData.expenses.length === 0 ? (
+            {allExpenses.length === 0 ? (
               <div className="no-expenses">
-                <p>No expenses found for {selectedYear}/{selectedMonth}</p>
+                <p>No expenses found for {selectedYear}/{selectedMonth}{activeGroupName ? ` in ${activeGroupName}` : ''}</p>
                 <Link to="/groups" className="button primary">
                   Add Some Expenses
                 </Link>
               </div>
-            ) : displayMode === 'matrix' ? (
+            ) : exportType === 'all-members' && displayMode === 'matrix' ? (
               renderMatrixView()
             ) : (
               <div className="expenses-table">
